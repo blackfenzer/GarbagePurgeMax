@@ -53,25 +53,43 @@ pub(super) fn logo(id: &'static str, size: f32, busy: bool) -> AnyElement {
 }
 
 /// The SVG for `progress` (0..1) through the cycle.
+///
+/// Sand is placed where it looks to be, top or bottom, and then mapped into the drawing:
+/// in the second half the glass has turned over (180°), so the chamber that looks like the
+/// top is the drawing's bottom. Each half drains top to bottom, then turns over, so every
+/// drain runs downward like real sand and the loop ends where it began.
 fn frame(progress: f32) -> String {
     let half = progress * 2.0;
-    let base_angle = if half < 1.0 { 0.0 } else { 180.0 };
+    let turned_over = half >= 1.0;
     let phase = half.fract();
     let (drained, turn) = if phase < DRAIN {
         (smooth(phase / DRAIN), 0.0)
     } else {
         (1.0, smooth((phase - DRAIN) / (1.0 - DRAIN)))
     };
-    let angle = base_angle + 180.0 * turn;
-    // Top chamber spans y 2..12 and the bottom one 12..22; the glass outline clips both.
-    let top = 2.0 + 10.0 * drained;
-    let bottom = 10.0 * drained;
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><defs><clipPath id="glass"><path d="{GLASS}"/></clipPath><filter id="blend" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2"/></filter></defs><g transform="rotate({angle:.2} 12 12)"><g clip-path="url(#glass)">{COLOURS}<rect x="0" y="{top:.2}" width="24" height="{top_height:.2}" fill="#0A0A0B" opacity="0.85"/><rect x="0" y="{bottom_y:.2}" width="24" height="{bottom_height:.2}" fill="#0A0A0B" opacity="0.85"/></g></g></svg>"##,
+    let angle = if turned_over { 180.0 } else { 0.0 } + 180.0 * turn;
+    // As seen: the top chamber (y 2..12) empties from its top down to the neck while the
+    // bottom one (y 12..22) fills from the floor up.
+    let seen_top = (2.0 + 10.0 * drained, 12.0);
+    let seen_bottom = (22.0 - 10.0 * drained, 22.0);
+    let in_drawing = |(from, to): (f32, f32)| {
+        if turned_over {
+            (24.0 - to, 24.0 - from)
+        } else {
+            (from, to)
+        }
+    };
+    let rect = |(from, to): (f32, f32)| {
         // An empty chamber keeps a hairline: SVG rejects a zero-height rect, with a warning.
-        top_height = (12.0 - top).max(0.01),
-        bottom_y = 22.0 - bottom,
-        bottom_height = bottom.max(0.01),
+        format!(
+            r##"<rect x="0" y="{from:.2}" width="24" height="{:.2}" fill="#0A0A0B" opacity="0.85"/>"##,
+            (to - from).max(0.01)
+        )
+    };
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24"><defs><clipPath id="glass"><path d="{GLASS}"/></clipPath><filter id="blend" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2"/></filter></defs><g transform="rotate({angle:.2} 12 12)"><g clip-path="url(#glass)">{COLOURS}{}{}</g></g></svg>"##,
+        rect(in_drawing(seen_top)),
+        rect(in_drawing(seen_bottom)),
     )
 }
 
@@ -86,14 +104,21 @@ mod tests {
     use super::frame;
 
     #[test]
-    fn sand_drains_then_the_glass_turns_and_the_loop_closes() {
+    fn sand_always_drains_downward_and_the_loop_closes() {
         let start = frame(0.0);
         assert!(start.contains("rotate(0.00 12 12)"));
         // Full top chamber, empty bottom.
         assert!(start.contains(r#"y="2.00" width="24" height="10.00""#));
         assert!(start.contains(r#"y="22.00" width="24" height="0.01""#));
-        // The second half starts turned over, so the last frame meets the first.
-        assert!(frame(0.5).contains("rotate(180.00 12 12)"));
+        // After the first turn the glass is upside down, so the drawing's bottom chamber is
+        // the one on top: it starts full and the drawing's top one starts empty.
+        let turned = frame(0.5);
+        assert!(turned.contains("rotate(180.00 12 12)"));
+        assert!(turned.contains(r#"y="12.00" width="24" height="10.00""#));
+        assert!(turned.contains(r#"y="2.00" width="24" height="0.01""#));
+        // Just before the first turn ends, the sand sits in the drawing's bottom chamber,
+        // which matches the turned-over start.
+        assert!(frame(0.49).contains(r#"y="12.00" width="24" height="10.00""#));
         assert!(frame(0.999).contains("rotate(359"));
     }
 }

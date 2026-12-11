@@ -85,6 +85,9 @@ pub(super) struct Review {
     request: Option<Task<()>>,
     preview_request: Option<PreviewRequest>,
     keeper: Option<PathBuf>,
+    /// An exact-duplicate group whose other copies to queue once its files have loaded:
+    /// its checkbox was ticked before the group was open.
+    queue_when_loaded: Option<u64>,
     /// The candidate rule to select once its kind has loaded, by `CleanupKind::ALL` position
     /// plus one.
     wanted_group: Option<u64>,
@@ -163,6 +166,18 @@ impl Review {
         self.load_groups(0, cx);
     }
 
+    /// The first listed empty folder, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn first_empty_folder(&self) -> Option<PathBuf> {
+        self.empty_folders.first().map(|folder| folder.path.clone())
+    }
+
+    /// The first listed group's id, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn first_group_id(&self) -> Option<u64> {
+        self.groups.first().map(|group| group.group_id)
+    }
+
     /// Closes the open duplicate or similar-image group.
     fn collapse(&mut self, cx: &mut Context<Workspace>) {
         self.request.take();
@@ -170,6 +185,7 @@ impl Review {
         self.selected_group = None;
         self.members.clear();
         self.keeper = None;
+        self.queue_when_loaded = None;
         self.loading = false;
         cx.notify();
     }
@@ -192,6 +208,7 @@ impl Review {
         self.has_next = false;
         self.selected_group = None;
         self.keeper = None;
+        self.queue_when_loaded = None;
         self.error = None;
         let Some(scan) = &self.scan else {
             self.loading = false;
@@ -276,8 +293,17 @@ impl Review {
                 }
                 review.loading = false;
                 match result {
-                    Ok(members) => review.members = members,
+                    Ok(members) => {
+                        review.members = members;
+                        // Keep a sensible copy unless the user picks another.
+                        if review.keeper.is_none() {
+                            review.keeper = default_keeper(kind, &review.members);
+                        }
+                    }
                     Err(error) => review.error = Some(format!("Could not load group: {error}")),
+                }
+                if review.queue_when_loaded.take() == Some(group_id) {
+                    workspace.queue_open_group(cx);
                 }
                 cx.notify();
             });
@@ -437,4 +463,25 @@ fn load_members(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The copy kept by default. Exact copies keep the oldest (by creation, then modification,
+/// then path), as the original is usually made first; similar images keep the largest,
+/// which is usually the best quality.
+fn default_keeper(kind: ReviewKind, members: &[Member]) -> Option<PathBuf> {
+    let member = match kind {
+        ReviewKind::SimilarImages => members.iter().max_by_key(|member| {
+            (
+                member.file.logical_bytes,
+                std::cmp::Reverse(member.file.path.clone()),
+            )
+        }),
+        _ => members.iter().min_by_key(|member| {
+            (
+                member.file.created.or(member.file.modified),
+                member.file.path.clone(),
+            )
+        }),
+    };
+    member.map(|member| member.file.path.clone())
 }

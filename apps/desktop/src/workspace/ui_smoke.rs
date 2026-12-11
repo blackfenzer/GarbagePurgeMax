@@ -292,6 +292,87 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         cx.notify();
     })?;
 
+    // Ticking a closed exact-duplicate group keeps its oldest copy and queues the other.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.show_page(Page::Review);
+        workspace.load_page(Page::Review, cx);
+        workspace
+            .review
+            .show(super::review::ReviewKind::ExactDuplicates, cx);
+    })?;
+    settle(&mut cx);
+    let group = window.update(&mut cx, |workspace, _, _| workspace.review.first_group_id())?;
+    ensure(group.is_some(), "Clean up lists a duplicate group")?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.queue_duplicate_group(group.unwrap_or_default(), cx)
+    })?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let queued = window.update(&mut cx, |workspace, _, _| workspace.cleanup.queued_count())?;
+    ensure(
+        queued >= 1,
+        &format!("ticking the group queued its other copy, found {queued} queued"),
+    )?;
+    capture(&mut cx, window.into(), &shots.join("clean-up-queued.png"))?;
+
+    // An empty folder queues from its checkbox the same way.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace
+            .review
+            .show(super::review::ReviewKind::EmptyFolders, cx);
+    })?;
+    settle(&mut cx);
+    let before = window.update(&mut cx, |workspace, _, _| workspace.cleanup.queued_count())?;
+    window.update(&mut cx, |workspace, _, cx| {
+        if let (Some(scan), Some(folder)) = (
+            workspace.results.saved_scan().cloned(),
+            workspace.review.first_empty_folder(),
+        ) {
+            workspace.queue_cleanup(scan, vec![(folder, None)], cx);
+        }
+    })?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let (after, status) = window.update(&mut cx, |workspace, _, _| {
+        (
+            workspace.cleanup.queued_count(),
+            workspace.cleanup.status_text(),
+        )
+    })?;
+    ensure(
+        after == before + 1,
+        &format!("an empty folder queued: {before} -> {after}, status {status:?}"),
+    )?;
+
+    // Ticking a similar-image group keeps the largest image and queues the rest as picks.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace
+            .review
+            .show(super::review::ReviewKind::SimilarImages, cx);
+    })?;
+    settle(&mut cx);
+    let group = window.update(&mut cx, |workspace, _, _| workspace.review.first_group_id())?;
+    ensure(group.is_some(), "Clean up lists a similar-image group")?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.queue_duplicate_group(group.unwrap_or_default(), cx)
+    })?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let (similar, status) = window.update(&mut cx, |workspace, _, _| {
+        (
+            workspace.cleanup.queued_count(),
+            workspace.cleanup.status_text(),
+        )
+    })?;
+    ensure(
+        similar > after,
+        &format!("a similar image queued: {after} -> {similar}, status {status:?}"),
+    )?;
+    capture(&mut cx, window.into(), &shots.join("clean-up-similar.png"))?;
+
     // Review's other findings.
     for (kind, name) in [
         (

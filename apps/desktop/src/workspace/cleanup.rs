@@ -47,6 +47,18 @@ impl Drop for Cleanup {
 
 impl Cleanup {
     /// The queue entry for `path`, if it is queued.
+    /// How many items wait in the queue, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn queued_count(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// The tray's status line, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn status_text(&self) -> Option<String> {
+        self.status.clone()
+    }
+
     pub(super) fn queued_id(&self, path: &Path) -> Option<i64> {
         self.queue
             .iter()
@@ -433,10 +445,37 @@ impl Cleanup {
 impl Workspace {
     /// Checks each `(source, keeper)` against the saved scan and adds it to the queue.
     /// Nothing moves; items that fail their checks are reported and left out.
+    /// Queues items you picked by hand, such as similar images: any indexed file qualifies,
+    /// as with Move to Trash in Space, and the move is still confirmed and rechecked.
+    pub(super) fn queue_picked(
+        &mut self,
+        scan: SavedScan,
+        paths: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue_items(
+            scan,
+            paths.into_iter().map(|path| (path, None)).collect(),
+            true,
+            cx,
+        );
+    }
+
     pub(super) fn queue_cleanup(
         &mut self,
         scan: SavedScan,
         items: Vec<(PathBuf, Option<PathBuf>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue_items(scan, items, false, cx);
+    }
+
+    /// Checks and queues `items`. `picked` items need no finding behind them.
+    fn queue_items(
+        &mut self,
+        scan: SavedScan,
+        items: Vec<(PathBuf, Option<PathBuf>)>,
+        picked: bool,
         cx: &mut Context<Self>,
     ) {
         if items.is_empty()
@@ -460,12 +499,16 @@ impl Workspace {
                     let mut refused = Vec::new();
                     for (source, keeper) in items {
                         cleanup_engine::cancelled(&cancel)?;
-                        let queued =
+                        let prepared = if picked {
+                            job::prepare_chosen(&store, &scan, &source, &cancel)
+                                .map(|(entry, _)| entry)
+                        } else {
                             job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
-                                .and_then(|entry| {
-                                    cleanup_engine::cancelled(&cancel)?;
-                                    store.cleanup_session()?.enqueue(&entry)
-                                });
+                        };
+                        let queued = prepared.and_then(|entry| {
+                            cleanup_engine::cancelled(&cancel)?;
+                            store.cleanup_session()?.enqueue(&entry)
+                        });
                         if let Err(error) = queued {
                             refused.push(error.to_string());
                         }

@@ -71,6 +71,10 @@ impl Finding {
 enum Toggle {
     Queue(Vec<(PathBuf, Option<PathBuf>)>),
     Unqueue(Vec<i64>),
+    /// Open a group, keep its default copy and queue the others.
+    QueueGroup(u64),
+    /// Queue similar images you picked; they are not verified copies.
+    QueuePicked(Vec<PathBuf>),
 }
 
 impl Review {
@@ -217,12 +221,7 @@ impl Review {
         cx: &Context<Workspace>,
     ) -> Div {
         let finding = self.finding();
-        let page = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(480.))
-            .gap(px(12.));
+        let page = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(12.));
         let Some(scan) = &self.scan else {
             return page.child(empty_card("Scan a folder in Space to see what can go."));
         };
@@ -252,6 +251,15 @@ impl Review {
             .child(div().flex_1())
             .children(queue_all);
 
+        let how_to = ui::caption(match self.kind {
+            ReviewKind::ExactDuplicates => {
+                "Keep marks the copy that stays. Tick a group to queue the other copies."
+            }
+            ReviewKind::SimilarImages => {
+                "Look alike, not identical. Keep the best one, then tick the group or single images."
+            }
+            _ => "Tick what can go. Nothing moves until you confirm in the queue.",
+        });
         let message = if self.loading && rows.items.is_empty() {
             Some("Loading…".to_string())
         } else if let Some(error) = &self.error {
@@ -280,6 +288,7 @@ impl Review {
             );
         }
         page.child(header)
+            .child(how_to)
             .children(status::notice(self.kind, scan).map(ui::caption))
             .child(card.children(rows.footer))
     }
@@ -413,8 +422,21 @@ impl Review {
             None => Toggle::Queue(vec![(path.to_path_buf(), None)]),
         };
         let id = |part: &str| ElementId::Name(format!("{prefix}-{part}-{index}").into());
+        let hint = if queued.is_some() {
+            "Take it out of the queue"
+        } else {
+            "Add it to the queue"
+        };
         item_row(
-            checkbox(id("check"), queued.is_some(), blocked, toggle, scan, cx),
+            checkbox(
+                id("check"),
+                queued.is_some(),
+                blocked,
+                hint,
+                toggle,
+                scan,
+                cx,
+            ),
             ui::with_tooltip(
                 div()
                     .id(id("name"))
@@ -478,31 +500,28 @@ impl Review {
             .iter()
             .filter_map(|member| queue.queued_id(&member.file.path))
             .collect();
-        let on =
-            exact && self.keeper.is_some() && !others.is_empty() && queued.len() == others.len();
-        let blocked = if !exact {
-            Some(
-                "Similar images are not verified copies. Compare them, then move one from Space if you are sure.",
-            )
-        } else if locked {
+        let on = self.keeper.is_some() && !others.is_empty() && queued.len() == others.len();
+        let blocked = if locked {
             Some(LOCKED)
-        } else if !open || self.keeper.is_none() {
-            Some("Open the group and choose the copy to keep first")
-        } else if others.is_empty() {
+        } else if open && !self.loading && self.keeper.is_some() && others.is_empty() {
             Some("Every other copy is protected")
         } else {
             None
         };
+        // Ticking a closed group opens it, keeps its oldest copy and queues the others.
         let toggle = if on {
             Toggle::Unqueue(queued)
+        } else if open && !self.loading && self.keeper.is_some() {
+            self.queue_others_toggle(queue)
         } else {
-            Toggle::Queue(
-                others
-                    .iter()
-                    .filter(|member| queue.queued_id(&member.file.path).is_none())
-                    .map(|member| (member.file.path.clone(), self.keeper.clone()))
-                    .collect(),
-            )
+            Toggle::QueueGroup(group_id)
+        };
+        let hint = if on {
+            "Take the other copies out of the queue"
+        } else if exact {
+            "Queue every copy except the one marked Keeping"
+        } else {
+            "Queue every image except the one marked Keeping. They look alike but are not identical"
         };
         let chevron = ui::with_tooltip(
             ui::row_icon_button(
@@ -523,7 +542,15 @@ impl Review {
             }
         }));
         let row = item_row(
-            checkbox(("group-check", group_id), on, blocked, toggle, scan, cx),
+            checkbox(
+                ("group-check", group_id),
+                on,
+                blocked,
+                hint,
+                toggle,
+                scan,
+                cx,
+            ),
             name_line(name).into_any_element(),
             detail,
             None,
@@ -533,46 +560,46 @@ impl Review {
         if !open {
             return row;
         }
-        let copies = div()
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .pl(px(46.))
-            .pr(px(14.))
-            .pb(px(12.))
-            .children(
-                members
-                    .iter()
-                    .enumerate()
-                    .map(|(index, member)| self.member_row(index, member, exact, queue, cx)),
-            )
-            .when(members.is_empty(), |copies| {
-                copies.child(ui::caption(if self.loading {
-                    "Loading…"
-                } else {
-                    "No files"
+        let copies =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .pl(px(46.))
+                .pr(px(14.))
+                .pb(px(12.))
+                .children(members.iter().enumerate().map(|(index, member)| {
+                    self.member_row(index, member, exact, queue, locked, cx)
                 }))
-            })
-            .when(
-                group.file_count > members.len() as u64 && !members.is_empty(),
-                |copies| {
-                    copies.child(ui::caption(format!(
-                        "Showing {} of {} files",
-                        members.len(),
-                        group.file_count
-                    )))
-                },
-            );
+                .when(members.is_empty(), |copies| {
+                    copies.child(ui::caption(if self.loading {
+                        "Loading…"
+                    } else {
+                        "No files"
+                    }))
+                })
+                .when(
+                    group.file_count > members.len() as u64 && !members.is_empty(),
+                    |copies| {
+                        copies.child(ui::caption(format!(
+                            "Showing {} of {} files",
+                            members.len(),
+                            group.file_count
+                        )))
+                    },
+                );
         div().flex().flex_col().child(row).child(copies)
     }
 
     /// One file inside an open group: thumbnail, path, risk and the Keep pill.
+    #[allow(clippy::too_many_arguments)]
     fn member_row(
         &self,
         index: usize,
         member: &Member,
         exact: bool,
         queue: &Cleanup,
+        locked: bool,
         cx: &Context<Workspace>,
     ) -> Div {
         let file = &member.file;
@@ -603,7 +630,7 @@ impl Review {
         let keep_path = file.path.clone();
         // A queued copy cannot become the kept one; its queue entry names another keeper.
         let keepable = kept || queue.queued_id(&file.path).is_none();
-        let keep = exact.then(|| {
+        let keep = {
             let pill = div()
                 .id(("keep", index))
                 .flex_none()
@@ -626,18 +653,22 @@ impl Review {
                     }
                 })
                 .child(if kept { "Keeping" } else { "Keep" });
-            if keepable {
-                pill.on_click(cx.listener(move |workspace, _, _, cx| {
-                    workspace.review.keeper = Some(keep_path.clone());
-                    cx.notify();
-                }))
+            if kept {
+                ui::with_tooltip(pill.cursor_default(), "Keeping: this copy stays")
+            } else if keepable {
+                ui::with_tooltip(pill, "Keep this one instead; it stays when the others move")
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.review.keeper = Some(keep_path.clone());
+                        cx.notify();
+                    }))
             } else {
                 ui::with_tooltip(
                     pill.opacity(0.45).cursor_default(),
-                    "Remove it from the queue before keeping it",
+                    "Take it out of the queue before keeping it",
                 )
             }
-        });
+        };
+        let copy_check = self.copy_checkbox(index, member, exact, kept, queue, locked, cx);
         div()
             .flex()
             .items_center()
@@ -646,6 +677,7 @@ impl Review {
             .py(px(8.))
             .rounded(px(ui::CONTROL_RADIUS))
             .bg(color(ui::SUBTLE))
+            .child(copy_check)
             .children(thumbnail)
             .child(ui::with_tooltip(
                 div()
@@ -671,7 +703,7 @@ impl Review {
                 risk.tier,
                 risk.reason,
             ))
-            .children(keep)
+            .child(keep)
     }
 
     /// Previous / Next for paged groups and folders, or nothing when one page holds all.
@@ -742,6 +774,7 @@ fn checkbox(
     id: impl Into<ElementId>,
     on: bool,
     blocked: Option<&'static str>,
+    hint: &'static str,
     toggle: Toggle,
     scan: &SavedScan,
     cx: &Context<Workspace>,
@@ -751,10 +784,12 @@ fn checkbox(
         return ui::with_tooltip(check.opacity(0.45).cursor_default(), reason).into_any_element();
     }
     let scan = scan.clone();
-    check
+    ui::with_tooltip(check, hint)
         .on_click(cx.listener(move |workspace, _, _, cx| match &toggle {
             Toggle::Queue(items) => workspace.queue_cleanup(scan.clone(), items.clone(), cx),
             Toggle::Unqueue(ids) => workspace.remove_cleanup(ids.clone(), cx),
+            Toggle::QueueGroup(group_id) => workspace.queue_duplicate_group(*group_id, cx),
+            Toggle::QueuePicked(paths) => workspace.queue_picked(scan.clone(), paths.clone(), cx),
         }))
         .into_any_element()
 }
@@ -849,4 +884,124 @@ fn file_name(path: &Path) -> String {
 fn parent(path: &Path) -> String {
     path.parent()
         .map_or_else(String::new, |parent| parent.display().to_string())
+}
+
+impl Review {
+    /// What ticking the open group queues: exact copies with their kept one, or similar
+    /// images as your own picks.
+    fn queue_others_toggle(&self, queue: &Cleanup) -> Toggle {
+        let others = self.unqueued_others(queue);
+        if self.kind == ReviewKind::ExactDuplicates {
+            Toggle::Queue(others)
+        } else {
+            Toggle::QueuePicked(others.into_iter().map(|(path, _)| path).collect())
+        }
+    }
+
+    /// One copy's checkbox in an open group. The kept copy has none.
+    #[allow(clippy::too_many_arguments)]
+    fn copy_checkbox(
+        &self,
+        index: usize,
+        member: &Member,
+        exact: bool,
+        kept: bool,
+        queue: &Cleanup,
+        locked: bool,
+        cx: &Context<Workspace>,
+    ) -> AnyElement {
+        let path = &member.file.path;
+        if kept {
+            return ui::with_tooltip(
+                div().id(("copy-kept", index)).size(px(20.)).flex_none(),
+                "The copy you keep",
+            )
+            .into_any_element();
+        }
+        let queued = queue.queued_id(path);
+        let protected = assess_risk(path, member.file.read_only).tier == RiskTier::Protected;
+        let blocked = if locked {
+            Some(LOCKED)
+        } else if protected && queued.is_none() {
+            Some("Protected: cleanup is blocked for this item")
+        } else if exact && self.keeper.is_none() && queued.is_none() {
+            Some("Choose the copy to keep first")
+        } else {
+            None
+        };
+        let toggle = match queued {
+            Some(id) => Toggle::Unqueue(vec![id]),
+            None if exact => Toggle::Queue(vec![(path.clone(), self.keeper.clone())]),
+            None => Toggle::QueuePicked(vec![path.clone()]),
+        };
+        let hint = if queued.is_some() {
+            "Take this copy out of the queue"
+        } else {
+            "Queue just this copy"
+        };
+        let Some(scan) = &self.scan else {
+            return div().into_any_element();
+        };
+        checkbox(
+            ("copy-check", index),
+            queued.is_some(),
+            blocked,
+            hint,
+            toggle,
+            scan,
+            cx,
+        )
+    }
+
+    /// The open group's copies to queue with its kept one: not the keeper, not protected
+    /// and not queued yet.
+    fn unqueued_others(&self, queue: &Cleanup) -> Vec<(PathBuf, Option<PathBuf>)> {
+        let Some(keeper) = &self.keeper else {
+            return Vec::new();
+        };
+        self.members
+            .iter()
+            .filter(|member| &member.file.path != keeper)
+            .filter(|member| {
+                assess_risk(&member.file.path, member.file.read_only).tier != RiskTier::Protected
+            })
+            .filter(|member| queue.queued_id(&member.file.path).is_none())
+            .map(|member| (member.file.path.clone(), Some(keeper.clone())))
+            .collect()
+    }
+}
+
+impl Workspace {
+    /// Queues a group's other copies, keeping its default one (the oldest exact copy, the
+    /// largest similar image). A closed group opens first and queues once it has loaded.
+    pub(in crate::workspace) fn queue_duplicate_group(
+        &mut self,
+        group_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let review = &mut self.review;
+        if review.selected_group == Some(group_id) && !review.loading {
+            if review.keeper.is_none() {
+                review.keeper = super::default_keeper(review.kind, &review.members);
+            }
+            self.queue_open_group(cx);
+            return;
+        }
+        if review.selected_group != Some(group_id) {
+            review.select_group(group_id, cx);
+        }
+        self.review.queue_when_loaded = Some(group_id);
+    }
+
+    /// Queues the open group's other copies with its kept one.
+    pub(in crate::workspace) fn queue_open_group(&mut self, cx: &mut Context<Self>) {
+        let Some(scan) = self.review.scan.clone() else {
+            return;
+        };
+        match self.review.queue_others_toggle(&self.cleanup) {
+            Toggle::Queue(items) => self.queue_cleanup(scan, items, cx),
+            Toggle::QueuePicked(paths) => self.queue_picked(scan, paths, cx),
+            Toggle::Unqueue(_) | Toggle::QueueGroup(_) => {}
+        }
+    }
 }
