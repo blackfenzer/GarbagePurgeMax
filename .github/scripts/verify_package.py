@@ -14,6 +14,7 @@ import zipfile
 
 MAC_BINARY = "Storage Clinic.app/Contents/MacOS/storage-clinic"
 MAC_PLIST = "Storage Clinic.app/Contents/Info.plist"
+MAC_ICON = "Storage Clinic.app/Contents/Resources/AppIcon.icns"
 
 
 def validate_version(version):
@@ -23,7 +24,7 @@ def validate_version(version):
 
 def payload_paths(target):
     if target == "macos-arm64":
-        return {MAC_BINARY, MAC_PLIST, "READ-ME.txt"}
+        return {MAC_BINARY, MAC_PLIST, MAC_ICON, "READ-ME.txt"}
     if target == "windows-x64":
         return {"storage-clinic.exe", "READ-ME.txt"}
     raise ValueError("Unsupported package target")
@@ -98,6 +99,7 @@ def verify_package(archive, expected_target=None, expected_version=None):
             required = {
                 "CFBundleIdentifier": "com.storageclinic.desktop",
                 "CFBundleExecutable": "storage-clinic",
+                "CFBundleIconFile": "AppIcon",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version,
                 "CFBundleVersion": version,

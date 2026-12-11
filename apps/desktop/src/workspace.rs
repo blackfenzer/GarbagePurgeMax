@@ -2,6 +2,7 @@ mod cleanup;
 mod deck;
 mod exclusions;
 mod history;
+mod open_file;
 mod overview;
 mod preferences;
 mod results;
@@ -9,6 +10,7 @@ mod review;
 mod scan;
 mod space_map;
 mod storage;
+mod terms;
 mod theme;
 mod trash;
 #[cfg(feature = "ui-smoke")]
@@ -67,9 +69,10 @@ impl Render for Workspace {
             .relative()
             .size_full()
             .child(layout)
-            // At most one dialog: Move to Trash, else a file's details.
+            // At most one dialog: the terms until accepted, Move to Trash, or a file's details.
             .children(
-                self.trash_overlay(cx)
+                self.terms_overlay(cx)
+                    .or_else(|| self.trash_overlay(cx))
                     .or_else(|| self.results.detail_modal(cx)),
             )
     }
@@ -133,7 +136,7 @@ impl Workspace {
         let mut cleanup = cleanup::Cleanup::default();
         cleanup.load(0, cx);
         Self {
-            space_map: space_map::SpaceMap::default(),
+            space_map: space_map::SpaceMap::new(window, cx),
             theme,
             deck_left: Page::SpaceMap,
             deck_right: Page::Results,

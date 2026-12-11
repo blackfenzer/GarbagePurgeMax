@@ -5,6 +5,9 @@ mod saved;
 
 use gpui_kit::base::StyledExt as _;
 use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
@@ -18,12 +21,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, ParentElement as _, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Image, ImageFormat, ParentElement as _,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 
 use super::Workspace;
-use scan_engine::{FILE_TYPES, ScanProgress};
+use scan_engine::{FILE_TYPES, ScanProgress, image_preview, is_hashable_image};
 use scan_store::{FileFilter, FileSort};
 
 type Options = SelectState<SearchableVec<&'static str>>;
@@ -58,6 +61,9 @@ pub(super) struct Results {
     exporting: bool,
     /// The saved file shown in the details dialog, by position in `saved.files`.
     detail: Option<usize>,
+    /// A bounded thumbnail of the inspected image, by its path. GPUI never decodes the file.
+    thumbnail: Option<(PathBuf, Arc<Image>)>,
+    thumbnail_request: Option<Task<()>>,
     /// Lets the table's row buttons reach the workspace.
     workspace: WeakEntity<Workspace>,
     _subscriptions: Vec<Subscription>,
@@ -93,10 +99,13 @@ impl Results {
         let selection = cx.subscribe(&table, |workspace, table, event: &TableEvent, cx| {
             // Amber Deck has no room for the inspector, so a click opens the details dialog.
             if let TableEvent::SelectRow(row) = event
-                && workspace.theme == super::theme::AppTheme::AmberDeck
+                && let Some(index) = table.read(cx).delegate().source_index(*row)
                 && workspace.results.saved.is_some()
             {
-                workspace.results.detail = table.read(cx).delegate().source_index(*row);
+                if workspace.theme == super::theme::AppTheme::AmberDeck {
+                    workspace.results.detail = Some(index);
+                }
+                workspace.results.load_thumbnail(index, cx);
             }
             if matches!(event, TableEvent::SelectRow(_) | TableEvent::ClearSelection) {
                 cx.notify();
@@ -142,6 +151,8 @@ impl Results {
             sort_order,
             exporting: false,
             detail: None,
+            thumbnail: None,
+            thumbnail_request: None,
             workspace: cx.entity().downgrade(),
             _subscriptions: subscriptions,
         }
@@ -270,6 +281,7 @@ impl Results {
                             scan.large_file_threshold,
                             saved.evidence.get(&file.path),
                             scan.started_at().ok(),
+                            ("file-inspector-open", self.thumbnail_of(&file.path)),
                             cx,
                         )
                     });
@@ -288,7 +300,16 @@ impl Results {
                 let scope = format!("{} of {} preview files · Largest first", matches, files,);
                 let detail = selected
                     .and_then(|index| report.largest_files.get(index))
-                    .map(|file| inspector::scanned_file(file, LARGE_FILE_BYTES, None, None, cx));
+                    .map(|file| {
+                        inspector::scanned_file(
+                            file,
+                            LARGE_FILE_BYTES,
+                            None,
+                            None,
+                            ("file-inspector-open", None),
+                            cx,
+                        )
+                    });
                 (
                     description,
                     scope,
@@ -567,6 +588,50 @@ impl Results {
         Some((saved.scan.clone(), saved.files.get(index)?.path.clone()))
     }
 
+    fn thumbnail_of(&self, path: &std::path::Path) -> Option<Arc<Image>> {
+        self.thumbnail
+            .as_ref()
+            .filter(|(shown, _)| shown == path)
+            .map(|(_, image)| Arc::clone(image))
+    }
+
+    /// Makes a bounded thumbnail of the saved file at `index` in the background, when it is
+    /// an image the scanner can decode.
+    fn load_thumbnail(&mut self, index: usize, cx: &mut Context<Workspace>) {
+        let Some(file) = self.saved.as_ref().and_then(|saved| saved.files.get(index)) else {
+            return;
+        };
+        if self
+            .thumbnail
+            .as_ref()
+            .is_some_and(|(path, _)| *path == file.path)
+        {
+            return;
+        }
+        self.thumbnail = None;
+        self.thumbnail_request = None;
+        if !is_hashable_image(&file.path) {
+            return;
+        }
+        let file = file.clone();
+        self.thumbnail_request = Some(cx.spawn(async move |workspace, cx| {
+            let path = file.path.clone();
+            let png = cx
+                .background_spawn(async move { image_preview(&file, &AtomicBool::new(false)) })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                match png {
+                    Ok(png) => {
+                        let image = Arc::new(Image::from_bytes(ImageFormat::Png, png));
+                        workspace.results.thumbnail = Some((path, image));
+                    }
+                    Err(error) => log::info!("No thumbnail for {}: {error}", path.display()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     /// The details dialog for the file picked in the table, or nothing.
     pub(super) fn detail_modal(&self, cx: &Context<Workspace>) -> Option<AnyElement> {
         let index = self.detail?;
@@ -599,6 +664,7 @@ impl Results {
                     saved.scan.large_file_threshold,
                     saved.evidence.get(&file.path),
                     saved.scan.started_at().ok(),
+                    ("file-detail-open", self.thumbnail_of(&file.path)),
                     cx,
                 ))
                 .child(
@@ -619,7 +685,10 @@ impl Workspace {
     /// A Files row button: show the file's details, or start Move to Trash.
     pub(super) fn file_action(&mut self, action: RowAction, index: usize, cx: &mut Context<Self>) {
         match action {
-            RowAction::Inspect => self.results.detail = Some(index),
+            RowAction::Inspect => {
+                self.results.detail = Some(index);
+                self.results.load_thumbnail(index, cx);
+            }
             RowAction::Trash => {
                 self.results.detail = None;
                 if let Some((scan, path)) = self.results.saved_file(index) {

@@ -49,6 +49,16 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         })?;
     settle(&mut cx);
 
+    // A fresh data folder opens on the terms; nothing else works until they are accepted.
+    capture(&mut cx, window.into(), &shots.join("first-run-terms.png"))?;
+    window.update(&mut cx, |workspace, _, cx| workspace.accept_terms(cx))?;
+    ensure(
+        crate::workspace::preferences::Preferences::load().terms_accepted
+            == crate::workspace::terms::TERMS_VERSION,
+        "accepting the terms is saved",
+    )?;
+    settle(&mut cx);
+
     window.update(&mut cx, |workspace, _, cx| {
         workspace.scan_again(root.clone(), cx)
     })?;
@@ -173,6 +183,21 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     )?;
     ensure(years > 0, "the footer's year chart has data")?;
     capture(&mut cx, window.into(), &shots.join("amber-deck-movies.png"))?;
+
+    // Searching from the scan root lights up the matching box deep inside Movies.
+    window.update(&mut cx, |workspace, _, cx| {
+        let map = &mut workspace.space_map;
+        map.search_for("copy");
+        if let Some(root) = map.folder.parent().map(Path::to_path_buf) {
+            map.open_folder(root, cx);
+        }
+    })?;
+    settle(&mut cx);
+    capture(&mut cx, window.into(), &shots.join("amber-deck-search.png"))?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.space_map.search_for("");
+        cx.notify();
+    })?;
 
     // Move to Trash previews a folder's contents first; the smoke run never confirms.
     window.update(&mut cx, |workspace, _, cx| {

@@ -6565,6 +6565,7 @@ version = "0.4.2"
 dependencies = [
  "cleanup-engine",
  "dirs 6.0.0",
+ "embed-resource",
  "env_logger",
  "gpui-kit",
  "gpui-pre",

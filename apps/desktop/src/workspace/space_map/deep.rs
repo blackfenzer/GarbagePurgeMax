@@ -72,6 +72,8 @@ pub(super) struct DeepLayout {
     /// Where the map was last painted in the window, for mouse hits.
     origin: Point<Pixels>,
     tiles: Vec<Tile>,
+    /// The search these flags answer, and whether each tile's name contains it.
+    search: Option<(String, Vec<bool>)>,
 }
 
 /// Layouts by map id, so the page map and the footer's mini-map keep their own.
@@ -93,6 +95,9 @@ pub(super) struct Highlight {
     pub(super) ring: Hsla,
     pub(super) small_entries: Hsla,
     pub(super) background: Hsla,
+    /// Lowercase search text; empty when not searching.
+    pub(super) query: String,
+    pub(super) found: Hsla,
 }
 
 /// The canvas for `tree`, filling its container.
@@ -102,6 +107,7 @@ pub(super) fn deep_canvas(
     cache: LayoutCache,
     highlight: Highlight,
 ) -> impl IntoElement {
+    let query = highlight.query.clone();
     canvas(
         move |bounds, _, _| {
             {
@@ -118,11 +124,13 @@ pub(super) fn deep_canvas(
                             size: bounds.size,
                             origin: bounds.origin,
                             tiles,
+                            search: None,
                         },
                     );
                 }
                 if let Some(layout) = layouts.get_mut(id) {
                     layout.origin = bounds.origin;
+                    refresh_search(layout, &query);
                 }
             }
             cache
@@ -180,6 +188,44 @@ pub(super) fn hit(cache: &LayoutCache, id: &str, tile: u32) -> Option<Hit> {
         small_entries: false,
         logical_bytes: node.logical_bytes,
     })
+}
+
+/// How many boxes in map `id` match `query`, after bringing its flags up to date. `None`
+/// until the map has been laid out.
+pub(super) fn match_count(cache: &LayoutCache, id: &str, query: &str) -> Option<usize> {
+    let mut layouts = cache.borrow_mut();
+    let layout = layouts.get_mut(id)?;
+    refresh_search(layout, query);
+    let (_, found) = layout.search.as_ref()?;
+    Some(found.iter().filter(|found| **found).count())
+}
+
+/// Recomputes which tiles' names contain `query`, unless they already answer it. Parents
+/// come before their children, so one pass can resolve every tile's node.
+fn refresh_search(layout: &mut DeepLayout, query: &str) {
+    if layout
+        .search
+        .as_ref()
+        .is_some_and(|(searched, _)| searched == query)
+    {
+        return;
+    }
+    let mut nodes: Vec<Option<&SpaceNode>> = Vec::with_capacity(layout.tiles.len());
+    let mut found = Vec::with_capacity(layout.tiles.len());
+    for tile in &layout.tiles {
+        let folder = match tile.parent {
+            Some(parent) => nodes[parent as usize],
+            None => Some(&*layout.tree),
+        };
+        let node = folder.and_then(|folder| folder.children.get(tile.child as usize));
+        found.push(
+            !query.is_empty()
+                && node
+                    .is_some_and(|node| node.name.to_string_lossy().to_lowercase().contains(query)),
+        );
+        nodes.push(node);
+    }
+    layout.search = Some((query.to_owned(), found));
 }
 
 fn lay_out(tree: &SpaceNode, width: f32, height: f32) -> Vec<Tile> {
@@ -303,8 +349,19 @@ fn paint(
         )
     };
     window.paint_quad(fill(bounds, highlight.background));
-    for tile in &layout.tiles {
-        let color = type_color(tile.main_type);
+    let found = layout
+        .search
+        .as_ref()
+        .filter(|(query, _)| !query.is_empty())
+        .map(|(_, found)| found);
+    for (index, tile) in layout.tiles.iter().enumerate() {
+        let mut color = type_color(tile.main_type);
+        // While searching, files that don't match fade back so the matches stand out.
+        if found.is_some_and(|found| !found[index])
+            && !matches!(tile.kind, TileKind::Folder { open: true })
+        {
+            color.a = 0.25;
+        }
         let background: Background = match tile.kind {
             TileKind::File | TileKind::Folder { open: false } => box_fill(color),
             // An open folder shows as a dark frame of its own colour around its contents.
@@ -346,6 +403,16 @@ fn paint(
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
             let _ = line.paint(origin, px(HEADER - 2.0), TextAlign::Left, None, window, cx);
         });
+    }
+
+    if let Some(found) = found {
+        for (tile, _) in layout.tiles.iter().zip(found).filter(|(_, found)| **found) {
+            window.paint_quad(outline(
+                tile_bounds(tile),
+                highlight.found,
+                BorderStyle::Solid,
+            ));
+        }
     }
 
     let selected = highlight.selected_child.and_then(|child| {
@@ -421,12 +488,17 @@ mod tests {
                 size: size(px(400.0), px(300.0)),
                 origin: point(px(10.0), px(20.0)),
                 tiles,
+                search: None,
             },
         );
         let index = tile_at(&cache, "map", point(px(x + 10.0), px(y + 20.0))).unwrap();
         let hit = hit(&cache, "map", index).unwrap();
         assert_eq!(hit.path, PathBuf::from("Movies/Old/clip.mp4"));
         assert_eq!((hit.is_folder, hit.logical_bytes), (false, 400));
+        // Searching matches names at every depth: Movies, Old and notes.txt contain "o".
+        assert_eq!(match_count(&cache, "map", "o"), Some(3));
+        assert_eq!(match_count(&cache, "map", "clip"), Some(1));
+        assert_eq!(match_count(&cache, "map", ""), Some(0));
     }
 
     #[test]

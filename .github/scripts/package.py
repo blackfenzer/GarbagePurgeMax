@@ -71,11 +71,15 @@ def create_package(executable, version, target, output):
             binary.parent.mkdir(parents=True)
             shutil.copyfile(executable, binary)
             binary.chmod(0o755)
+            (contents / "Resources").mkdir()
+            shutil.copyfile(ROOT / "apps/desktop/assets/icon/AppIcon.icns",
+                            contents / "Resources" / "AppIcon.icns")
             info = {
                 "CFBundleIdentifier": "com.storageclinic.desktop",
                 "CFBundleName": "Storage Clinic",
                 "CFBundleDisplayName": "Storage Clinic",
                 "CFBundleExecutable": "storage-clinic",
+                "CFBundleIconFile": "AppIcon",
                 "CFBundlePackageType": "APPL",
                 "CFBundleShortVersionString": version,
                 "CFBundleVersion": version,

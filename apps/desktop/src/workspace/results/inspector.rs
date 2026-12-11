@@ -1,15 +1,16 @@
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    Context, Div, InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, px,
+    Context, Div, Image, InteractiveElement as _, ObjectFit, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px,
 };
 use scan_engine::{FileRecord, assess_risk, cleanup_candidate, file_type};
 use scan_store::DuplicateEvidence;
 
-use super::super::scan::format_bytes;
+use super::super::{open_file, scan::format_bytes};
 use super::Workspace;
 
 pub(super) fn scanned_file(
@@ -17,6 +18,7 @@ pub(super) fn scanned_file(
     threshold: u64,
     duplicate: Option<&DuplicateEvidence>,
     scanned_at: Option<SystemTime>,
+    (actions_id, thumbnail): (&'static str, Option<Arc<Image>>),
     cx: &Context<Workspace>,
 ) -> Div {
     let muted = cx.theme().muted_foreground;
@@ -30,6 +32,12 @@ pub(super) fn scanned_file(
         .flex()
         .flex_col()
         .gap_3()
+        .children(thumbnail.map(|thumbnail| {
+            img(thumbnail)
+                .object_fit(ObjectFit::Contain)
+                .w_full()
+                .h(px(160.0))
+        }))
         .child(
             div()
                 .font_semibold()
@@ -41,6 +49,7 @@ pub(super) fn scanned_file(
                 .text_color(muted)
                 .child(file.path.display().to_string()),
         )
+        .child(open_file::buttons(actions_id, &file.path))
         .child(
             div()
                 .text_sm()

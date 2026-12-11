@@ -3,6 +3,9 @@
 ## Unreleased — 2026-12-11
 
 - **Deep Space Map treemap.** The map now goes all the way down, WizTree-style: every folder level, to boxes about 3 px wide. Folders show as dark frames of their main type's colour around their contents, and entries too small to draw fold into a grey small-files box. Hover a box to see its path and size; click one to open the deepest folder holding it. While the tree loads, the map shows the folder's top level as before.
+- **Show in Finder/Explorer, Open, and Quick Look** (macOS) for a file or folder, in the Files inspector, the File details dialog and the Space Map inspector. Previews use the apps you already have. Apps, installers and scripts are never opened, only revealed, and a file marked executable is revealed instead of run.
+- The File details dialog and inspector show a thumbnail for images the scanner can decode, made in the background.
+- **Find by name in the Space Map:** filters the folder's list and lights up matching boxes at every depth of the treemap, fading the rest. The search stays as you open folders. Files' path search still covers the whole scan.
 - The map is painted from one canvas (one quad per box, at most 40,000 boxes and 300 labels), and laid out again only when the folder or the map size changes. It replaces the 12 nested folders of up to 24 sub-boxes.
 
 ## 0.4.2 — development, 2026-12-11

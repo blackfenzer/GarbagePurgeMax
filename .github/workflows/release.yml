@@ -66,10 +66,18 @@ jobs:
         run: rustup toolchain install $env:STORAGE_CLINIC_TOOLCHAIN --profile minimal --target ${{ matrix.triple }} --no-self-update
       - name: Build
         run: rustup run $env:STORAGE_CLINIC_TOOLCHAIN cargo build --locked --release -p storage-clinic --target ${{ matrix.triple }}
-      - name: Upload the exe
+      - name: Build the setup
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVersion=$($env:GITHUB_REF_NAME.TrimStart('v'))" "/DArch=${{ matrix.arch }}" `
+            "/DExe=$env:GITHUB_WORKSPACE\target\${{ matrix.triple }}\release\storage-clinic.exe" `
+            "/O$env:GITHUB_WORKSPACE\dist" .github\scripts\windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload the setup and portable exe
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          exe="Storage-Clinic-$version-windows-${{ matrix.arch }}.exe"
+          exe="dist/Storage-Clinic-$version-windows-${{ matrix.arch }}.exe"
           cp "target/${{ matrix.triple }}/release/storage-clinic.exe" "$exe"
-          gh release upload "$GITHUB_REF_NAME" "$exe" -R "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" "$exe" "dist/Storage-Clinic-$version-windows-${{ matrix.arch }}-setup.exe" -R "$GITHUB_REPOSITORY" --clobber

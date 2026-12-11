@@ -17,6 +17,8 @@ pub(super) struct Preferences {
     pub smart_scope: bool,
     /// Start duplicate and similar-image analysis as soon as indexing is saved.
     pub auto_analyze: bool,
+    /// The terms version last accepted; 0 until the first-run terms are accepted.
+    pub terms_accepted: u32,
 }
 
 impl Default for Preferences {
@@ -25,6 +27,7 @@ impl Default for Preferences {
             analysis_workers: DEFAULT_IMAGE_WORKERS,
             smart_scope: true,
             auto_analyze: true,
+            terms_accepted: 0,
         }
     }
 }
@@ -47,6 +50,9 @@ impl Preferences {
                 }
                 ("smart_scope", flag) => preferences.smart_scope = flag != "0",
                 ("auto_analyze", flag) => preferences.auto_analyze = flag != "0",
+                ("terms_accepted", version) => {
+                    preferences.terms_accepted = version.parse().unwrap_or(0);
+                }
                 _ => {}
             }
         }
@@ -55,10 +61,11 @@ impl Preferences {
 
     pub(super) fn save(&self) {
         let text = format!(
-            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\n",
+            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\n",
             self.analysis_workers,
             u8::from(self.smart_scope),
-            u8::from(self.auto_analyze)
+            u8::from(self.auto_analyze),
+            self.terms_accepted
         );
         let saved = storage::database_path().and_then(|database| {
             fs::create_dir_all(

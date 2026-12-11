@@ -1,5 +1,11 @@
 # Development progress
 
+## 2026-12-11 · Open, Quick Look, thumbnails and Space Map search
+
+`workspace/open_file.rs` adds Show in Finder/Explorer (`reveal_path`), Open (`open_with_system`) and, on macOS, Quick Look (`qlmanage -p` on the absolute scan path) to the Files inspector, the File details dialog and the Space Map inspector. Open is disabled for 36 code-running extensions (`.app`, `.exe`, `.sh`, `.command`, `.reg` and others), and a file with an executable bit is revealed instead of opened. Images get a bounded background thumbnail via `image_preview`, as in Review. Space Map's Find by name filters the size list and flags matching treemap tiles at every depth: one pass over the tiles, recomputed only when the query or layout changes. Matches are ringed and other files fade back.
+
+Checks on macOS 27.2: rustfmt, strict Clippy (with and without `ui-smoke`), the Windows lint, the workspace tests (new: extension guard, deep match counts) and the UI smoke run, which adds `amber-deck-search.png`. Screenshots show the ringed match and the details buttons. Not checked by hand: clicking Open, Show in Finder and Quick Look in the running app, the image thumbnail (the smoke run opens a video's details), and the Windows behaviour.
+
 ## 2026-12-11 · Deep Space Map treemap
 
 `ScanStore::space_tree` reads a folder's file rows in key order, keeping a stack of open folders, and builds the whole subtree in one pass. Entries under a size floor (the folder's total / 50,000) fold into their parent's `small_bytes`, so the tree only holds what can be drawn. `space_map/deep.rs` squarifies every level into one flat tile list, cached by map id until the tree or the map size changes. It paints one quad per tile on a canvas, with labels on at most 300 tiles. Hit tests scan the tiles backwards, so the deepest box under the mouse wins. Clicking opens the deepest folder holding the box, and clicking a top-level file selects it. The old nested sub-boxes (`load_nested`, `nested_blocks`) are gone; the styled top-level boxes remain as the loading fallback.

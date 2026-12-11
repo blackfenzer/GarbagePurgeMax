@@ -9,18 +9,19 @@ use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonVariants as _},
+    input::{Input, InputEvent, InputState},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, Div, Hsla, InteractiveElement as _,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, InteractiveElement as _,
     IntoElement, MouseMoveEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Task, div, img, px, relative,
+    Subscription, Task, Window, div, img, px, relative,
 };
 use scan_engine::{VolumeSpace, volume_space};
 use scan_store::{FolderEntry, FolderSummary, SavedScan, SpaceNode};
 
 use super::theme::{on_type_color, type_color};
-use super::{Workspace, scan::format_bytes, storage};
+use super::{Workspace, open_file, scan::format_bytes, storage};
 
 mod deep;
 
@@ -29,6 +30,8 @@ const MAX_ROWS: usize = 300;
 /// Treemap blocks for one folder; smaller entries fold into the list only.
 const MAX_BLOCKS: usize = 60;
 const TREEMAP_WIDTH: f32 = 440.0;
+/// The page treemap's element id; the footer's mini-map has its own.
+const MAP_ID: &str = "space-map-block";
 const TREEMAP_HEIGHT: f32 = 320.0;
 /// The deep treemap's size floor: entries under this share of the folder fold into their
 /// parent. At 1/50,000 a kept entry still covers about 10 px² of a 700 × 700 map.
@@ -56,9 +59,45 @@ pub(super) struct SpaceMap {
     layouts: deep::LayoutCache,
     /// The deep treemap box under the mouse, by map id and tile.
     hovered: Option<(&'static str, u32)>,
+    /// Name search: filters the size list and lights up matching treemap boxes at every
+    /// depth. It stays while you open folders.
+    search: Option<Entity<InputState>>,
+    /// The search text, lowercase and trimmed.
+    query: String,
+    _search_changes: Option<Subscription>,
 }
 
 impl SpaceMap {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find by name"));
+        let changes = cx.subscribe(&search, |workspace, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                workspace.space_map.query = input.read(cx).value().trim().to_lowercase();
+                cx.notify();
+            }
+        });
+        Self {
+            search: Some(search),
+            _search_changes: Some(changes),
+            ..Self::default()
+        }
+    }
+
+    /// Searches as if `query` were typed, for the UI smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn search_for(&mut self, query: &str) {
+        self.query = query.to_lowercase();
+    }
+
+    fn matches(&self, entry: &FolderEntry) -> bool {
+        self.query.is_empty()
+            || entry
+                .name
+                .to_string_lossy()
+                .to_lowercase()
+                .contains(&self.query)
+    }
+
     /// Shows `scan` from its root, or keeps the current folder when it is already open.
     pub(super) fn open(&mut self, scan: Option<SavedScan>, cx: &mut Context<Workspace>) {
         let same_scan = self.scan.as_ref().map(|scan| scan.id) == scan.as_ref().map(|scan| scan.id);
@@ -118,7 +157,7 @@ impl SpaceMap {
         }));
     }
 
-    fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Workspace>) {
+    pub(super) fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Workspace>) {
         let Some(scan) = &self.scan else {
             return;
         };
@@ -253,7 +292,7 @@ impl SpaceMap {
                         .gap_3()
                         .w(px(TREEMAP_WIDTH))
                         .child(self.treemap(
-                            "space-map-block",
+                            MAP_ID,
                             summary,
                             TREEMAP_WIDTH,
                             Some(TREEMAP_HEIGHT),
@@ -270,14 +309,8 @@ impl SpaceMap {
         let Some((scan, summary)) = loaded else {
             return page;
         };
-        page.child(self.treemap(
-            "space-map-block",
-            summary,
-            TREEMAP_WIDTH,
-            Some(TREEMAP_HEIGHT),
-            cx,
-        ))
-        .child(self.inspector(scan, summary, cx))
+        page.child(self.treemap(MAP_ID, summary, TREEMAP_WIDTH, Some(TREEMAP_HEIGHT), cx))
+            .child(self.inspector(scan, summary, cx))
     }
 
     /// The size list only, for Amber Deck's right panel.
@@ -671,12 +704,13 @@ impl SpaceMap {
             return (page.child(hint), None);
         };
 
-        let page =
-            page.child(self.breadcrumbs(scan, cx))
-                .child(div().text_sm().text_color(muted).child(
-                    "Logical sizes from the saved scan, not a live view. Nothing here moves files: \
+        let page = page
+            .child(self.breadcrumbs(scan, cx))
+            .children(self.search_row(cx))
+            .child(div().text_sm().text_color(muted).child(
+                "Logical sizes from the saved scan, not a live view. Nothing here moves files: \
                  use Review and Cleanup Queue for that.",
-                ));
+            ));
         let status = |text: String, color| div().text_sm().text_color(color).child(text);
         if self.loading {
             return (page.child(status("Totalling folders…".into(), muted)), None);
@@ -692,6 +726,44 @@ impl SpaceMap {
             ),
             None => (page, None),
         }
+    }
+
+    /// The name search and, while searching, how many entries match here and in the map.
+    fn search_row(&self, cx: &Context<Workspace>) -> Option<Div> {
+        let search = self.search.as_ref()?;
+        let muted = cx.theme().muted_foreground;
+        let status = self
+            .summary
+            .as_ref()
+            .filter(|_| !self.query.is_empty())
+            .map(|summary| {
+                let here = summary
+                    .entries
+                    .iter()
+                    .filter(|entry| self.matches(entry))
+                    .count();
+                let mut text = format!("{here} in this folder");
+                if let Some(boxes) = deep::match_count(&self.layouts, MAP_ID, &self.query) {
+                    let plural = if boxes == 1 { "" } else { "es" };
+                    text.push_str(&format!(" · {boxes} box{plural} in the map"));
+                }
+                text
+            });
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div().w(px(260.0)).child(
+                        Input::new(search)
+                            .small()
+                            .cleanable(true)
+                            .aria_label("Find by name in the Space Map"),
+                    ),
+                )
+                .children(status.map(|status| div().text_sm().text_color(muted).child(status))),
+        )
     }
 
     /// Drill-down path: the scan root, then each folder below it, separated by `›`.
@@ -782,7 +854,11 @@ impl SpaceMap {
             .flex_col()
             .flex_1()
             .overflow_y_scroll();
-        for (index, entry) in summary.entries.iter().take(MAX_ROWS).enumerate() {
+        let entries = summary.entries.iter().enumerate();
+        for (index, entry) in entries
+            .filter(|(_, entry)| self.matches(entry))
+            .take(MAX_ROWS)
+        {
             let share = fraction(entry.logical_bytes, summary.logical_bytes);
             let selected = self.selected == Some(index);
             let name = entry.name.clone();
@@ -1024,6 +1100,8 @@ impl SpaceMap {
                     ring: theme.foreground,
                     small_entries: theme.muted,
                     background: theme.background,
+                    query: self.query.clone(),
+                    found: theme.primary,
                 },
             ))
             .on_mouse_move(
@@ -1142,6 +1220,7 @@ impl SpaceMap {
                         ),
                     )),
             );
+        panel = panel.child(open_file::buttons("space-map-open", &path));
         // The scan root itself can't be moved; anything inside it can.
         if path != scan.root {
             let scan = scan.clone();
