@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 — development, 2026-12-11
+
+- **Check for updates** in the Workbench sidebar and the Amber Deck top bar. Only when clicked, it asks GitHub for the latest release (using the system `curl`) and, if it is newer, turns into a **Get <version>** button that opens the download page. Nothing is downloaded or installed automatically.
+
 ## 0.4.1 — development, 2026-12-11
 
 - Releases now ship downloads built by GitHub Actions from a `v*` tag: a macOS Apple Silicon `.dmg` (drag to Applications) and ZIP, and standalone Windows `.exe` files for x64 and ARM64 (the ARM64 build is cross-compiled).

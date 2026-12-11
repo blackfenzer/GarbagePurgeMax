@@ -13,6 +13,7 @@ mod theme;
 mod trash;
 #[cfg(feature = "ui-smoke")]
 pub(crate) mod ui_smoke;
+mod update;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::{
@@ -56,6 +57,7 @@ pub(crate) struct Workspace {
     preferences: preferences::Preferences,
     /// The Move to Trash dialog, drawn over either layout while open.
     trash: Option<trash::TrashPrompt>,
+    update: update::UpdateCheck,
 }
 
 impl Render for Workspace {
@@ -145,6 +147,7 @@ impl Workspace {
             review: review::Review::default(),
             cleanup,
             trash: None,
+            update: update::UpdateCheck::default(),
         }
     }
 
@@ -265,20 +268,24 @@ impl Workspace {
     }
 
     fn theme_switch(&self, cx: &Context<Self>) -> SidebarFooter {
-        SidebarFooter::new().child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .w_full()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child("Theme"),
-                )
-                .child(self.theme_buttons(true, cx)),
-        )
+        SidebarFooter::new()
+            .flex_col()
+            .items_start()
+            .child(self.update.button(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w_full()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("Theme"),
+                    )
+                    .child(self.theme_buttons(true, cx)),
+            )
     }
 
     fn navigation_item(

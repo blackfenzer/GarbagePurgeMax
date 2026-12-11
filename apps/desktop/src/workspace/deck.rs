@@ -173,6 +173,7 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     }
     bar.child(control)
         .child(scan_again)
+        .child(workspace.update.button(cx))
         .child(workspace.theme_buttons(false, cx))
 }
 
