@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — 2026-12-11
+
+- **Deep Space Map treemap.** The map now goes all the way down, WizTree-style: every folder level, to boxes about 3 px wide. Folders show as dark frames of their main type's colour around their contents, and entries too small to draw fold into a grey small-files box. Hover a box to see its path and size; click one to open the deepest folder holding it. While the tree loads, the map shows the folder's top level as before.
+- The map is painted from one canvas (one quad per box, at most 40,000 boxes and 300 labels), and laid out again only when the folder or the map size changes. It replaces the 12 nested folders of up to 24 sub-boxes.
+
 ## 0.4.2 — development, 2026-12-11
 
 - **Check for updates** in the Workbench sidebar and the Amber Deck top bar. Only when clicked, it asks GitHub for the latest release (using the system `curl`) and, if it is newer, turns into a **Get <version>** button that opens the download page. Nothing is downloaded or installed automatically.

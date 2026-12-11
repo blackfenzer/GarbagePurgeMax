@@ -4,7 +4,7 @@ mod hash_cache;
 pub use cleanup::{CleanupItem, CleanupSession, CleanupState, QueueEntry};
 
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -132,6 +132,21 @@ pub struct FolderSummary {
     pub logical_bytes: u64,
     pub entries: Vec<FolderEntry>,
     pub types: Vec<FileTypeTotal>,
+}
+
+/// One box of the Space Map's deep treemap: a file, or a folder with what is inside it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpaceNode {
+    pub name: OsString,
+    pub is_folder: bool,
+    /// Every indexed byte beneath this node, including `small_bytes`.
+    pub logical_bytes: u64,
+    /// The file type holding the most logical bytes beneath this node.
+    pub main_type: &'static str,
+    /// Largest first. Entries below the tree's size floor are left out.
+    pub children: Vec<SpaceNode>,
+    /// The left-out entries' logical bytes.
+    pub small_bytes: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -711,11 +726,7 @@ impl ScanStore {
         let mut entries: Vec<_> = children
             .into_iter()
             .map(|(name, child)| FolderEntry {
-                main_type: child
-                    .bytes_by_type
-                    .into_iter()
-                    .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(left.0)))
-                    .map_or(scan_engine::OTHER_FILE_TYPE, |(file_type, _)| file_type),
+                main_type: main_type(&child.bytes_by_type),
                 name,
                 is_folder: child.is_folder,
                 files: child.files,
@@ -734,6 +745,77 @@ impl ScanStore {
             entries,
             types: largest_types_first(types),
         })
+    }
+
+    /// Everything beneath `folder` as one tree, for the Space Map's deep treemap. Files and
+    /// folders under `min_bytes` are left out and summed into their parent's `small_bytes`,
+    /// so the tree stays the size of what can be drawn rather than the size of the scan.
+    // ponytail: one key-range read like `folder_summary`, so the same ~0.3 s at the root of
+    // a 1M-file scan; per-folder totals saved during the scan would make both instant.
+    pub fn space_tree(
+        &self,
+        scan_id: i64,
+        folder: &Path,
+        min_bytes: u64,
+    ) -> rusqlite::Result<SpaceNode> {
+        let lower = encode_path(&folder.join(""));
+        let mut upper = lower.clone();
+        if let Some(last) = upper.last_mut() {
+            *last += 1;
+        }
+        // Rows come in key order, so everything beneath a folder arrives together: the
+        // folders the current row is inside form a stack, and a folder is finished as soon
+        // as a row arrives from outside it.
+        let mut statement = self.0.prepare_cached(
+            "SELECT path_key, logical_bytes FROM files
+             WHERE scan_id = ?1 AND path_key >= ?2 AND path_key < ?3
+             ORDER BY path_key",
+        )?;
+        let mut rows = statement.query(params![scan_id, lower, upper])?;
+        let mut open = vec![OpenFolder::new(folder.as_os_str())];
+        while let Some(row) = rows.next()? {
+            let path = decode_path(row, 0)?;
+            let Ok(inside) = path.strip_prefix(folder) else {
+                continue;
+            };
+            let names: Vec<&OsStr> = inside.components().map(|part| part.as_os_str()).collect();
+            let Some((file_name, folders)) = names.split_last() else {
+                continue;
+            };
+            // `open[0]` is `folder` itself; `open[depth]` is `folders[depth - 1]`.
+            let shared = open[1..]
+                .iter()
+                .zip(folders)
+                .take_while(|(open, name)| open.node.name == **name)
+                .count();
+            while open.len() > shared + 1 {
+                close_folder(&mut open, min_bytes);
+            }
+            open.extend(folders[shared..].iter().map(|name| OpenFolder::new(name)));
+
+            let logical_bytes = unsigned_integer(row, 1)?;
+            let file_type = file_type(&path);
+            let current = open.last_mut().expect("the scanned folder stays open");
+            current.node.logical_bytes += logical_bytes;
+            *current.bytes_by_type.entry(file_type).or_default() += logical_bytes;
+            if logical_bytes >= min_bytes.max(1) {
+                current.node.children.push(SpaceNode {
+                    name: file_name.to_os_string(),
+                    is_folder: false,
+                    logical_bytes,
+                    main_type: file_type,
+                    children: Vec::new(),
+                    small_bytes: 0,
+                });
+            } else {
+                current.node.small_bytes += logical_bytes;
+            }
+        }
+        while open.len() > 1 {
+            close_folder(&mut open, min_bytes);
+        }
+        let root = open.pop().expect("the scanned folder stays open");
+        Ok(root.finish())
     }
 
     /// Shared developer caches in the scan, largest first. Their tools can rebuild them.
@@ -783,6 +865,65 @@ impl ScanStore {
                 Ok((row.get(0)?, unsigned_integer(row, 1)?))
             })?
             .collect()
+    }
+}
+
+/// The file type holding the most bytes; ties go to the name that sorts first.
+fn main_type(bytes_by_type: &HashMap<&'static str, u64>) -> &'static str {
+    bytes_by_type
+        .iter()
+        .max_by(|left, right| left.1.cmp(right.1).then_with(|| right.0.cmp(left.0)))
+        .map_or(scan_engine::OTHER_FILE_TYPE, |(file_type, _)| file_type)
+}
+
+/// A folder `space_tree` is still reading rows beneath.
+struct OpenFolder {
+    node: SpaceNode,
+    bytes_by_type: HashMap<&'static str, u64>,
+}
+
+impl OpenFolder {
+    fn new(name: &OsStr) -> Self {
+        Self {
+            node: SpaceNode {
+                name: name.to_os_string(),
+                is_folder: true,
+                logical_bytes: 0,
+                main_type: scan_engine::OTHER_FILE_TYPE,
+                children: Vec::new(),
+                small_bytes: 0,
+            },
+            bytes_by_type: HashMap::new(),
+        }
+    }
+
+    fn finish(mut self) -> SpaceNode {
+        self.node.main_type = main_type(&self.bytes_by_type);
+        self.node.children.sort_unstable_by(|left, right| {
+            right
+                .logical_bytes
+                .cmp(&left.logical_bytes)
+                .then_with(|| left.name.cmp(&right.name))
+        });
+        self.node
+    }
+}
+
+/// Finishes the innermost open folder and adds its totals to its parent, as a child box
+/// when it is at least `min_bytes` and as part of the parent's `small_bytes` otherwise.
+fn close_folder(open: &mut Vec<OpenFolder>, min_bytes: u64) {
+    let folder = open.pop().expect("only folders below the root are closed");
+    let parent = open
+        .last_mut()
+        .expect("only folders below the root are closed");
+    parent.node.logical_bytes += folder.node.logical_bytes;
+    for (file_type, logical_bytes) in &folder.bytes_by_type {
+        *parent.bytes_by_type.entry(file_type).or_default() += logical_bytes;
+    }
+    if folder.node.logical_bytes >= min_bytes.max(1) {
+        parent.node.children.push(folder.finish());
+    } else {
+        parent.node.small_bytes += folder.node.logical_bytes;
     }
 }
 

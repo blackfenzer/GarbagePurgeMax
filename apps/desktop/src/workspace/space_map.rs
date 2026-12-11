@@ -1,8 +1,8 @@
 //! Space Map: a saved scan's folders by size, as a WizTree-style list and a treemap.
 
-use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
@@ -12,14 +12,17 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AppContext as _, Context, Div, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Task, div, img, px, relative,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, Hsla, InteractiveElement as _,
+    IntoElement, MouseMoveEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
+    Task, div, img, px, relative,
 };
 use scan_engine::{VolumeSpace, volume_space};
-use scan_store::{FolderEntry, FolderSummary, SavedScan};
+use scan_store::{FolderEntry, FolderSummary, SavedScan, SpaceNode};
 
 use super::theme::{on_type_color, type_color};
 use super::{Workspace, scan::format_bytes, storage};
+
+mod deep;
 
 /// Rows shown for one folder. A folder can hold tens of thousands of direct entries.
 const MAX_ROWS: usize = 300;
@@ -27,10 +30,9 @@ const MAX_ROWS: usize = 300;
 const MAX_BLOCKS: usize = 60;
 const TREEMAP_WIDTH: f32 = 440.0;
 const TREEMAP_HEIGHT: f32 = 320.0;
-/// Largest folders whose own contents are drawn as sub-boxes inside their treemap block.
-const NESTED_FOLDERS: usize = 12;
-/// Sub-boxes drawn inside one block.
-const NESTED_BLOCKS: usize = 24;
+/// The deep treemap's size floor: entries under this share of the folder fold into their
+/// parent. At 1/50,000 a kept entry still covers about 10 px² of a 700 × 700 map.
+const TREE_DETAIL: u64 = 50_000;
 
 #[derive(Default)]
 pub(super) struct SpaceMap {
@@ -47,9 +49,13 @@ pub(super) struct SpaceMap {
     years_request: Option<Task<()>>,
     /// The scan volume's capacity and free space, for the footer's disk meter.
     disk: Option<VolumeSpace>,
-    /// Sizes of the largest folders' own entries, by position in `summary.entries`.
-    nested: HashMap<usize, Vec<FolderEntry>>,
-    nested_request: Option<Task<()>>,
+    /// Everything beneath `folder` for the deep treemap; until it loads, the map shows
+    /// `summary`'s top level.
+    tree: Option<Rc<SpaceNode>>,
+    tree_request: Option<Task<()>>,
+    layouts: deep::LayoutCache,
+    /// The deep treemap box under the mouse, by map id and tile.
+    hovered: Option<(&'static str, u32)>,
 }
 
 impl SpaceMap {
@@ -119,8 +125,9 @@ impl SpaceMap {
         let scan_id = scan.id;
         self.folder = folder.clone();
         self.summary = None;
-        self.nested.clear();
-        self.nested_request = None;
+        self.tree = None;
+        self.tree_request = None;
+        self.hovered = None;
         self.selected = None;
         self.error = None;
         self.loading = true;
@@ -142,7 +149,7 @@ impl SpaceMap {
                 match result {
                     Ok(summary) => {
                         map.summary = Some(summary);
-                        map.load_nested(cx);
+                        map.load_tree(cx);
                     }
                     Err(error) => map.error = Some(format!("Could not total folders: {error}")),
                 }
@@ -152,35 +159,20 @@ impl SpaceMap {
         cx.notify();
     }
 
-    /// Totals the largest folders' own entries in the background, so their treemap blocks
-    /// can show what is inside them. One query per folder, at most `NESTED_FOLDERS`.
-    fn load_nested(&mut self, cx: &mut Context<Workspace>) {
+    /// Loads everything beneath the folder for the deep treemap, in the background.
+    fn load_tree(&mut self, cx: &mut Context<Workspace>) {
         let (Some(scan_id), Some(summary)) = (self.scan_id(), &self.summary) else {
             return;
         };
         let folder = self.folder.clone();
-        let folders: Vec<(usize, PathBuf)> = summary
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.is_folder)
-            .take(NESTED_FOLDERS)
-            .map(|(index, entry)| (index, folder.join(&entry.name)))
-            .collect();
-        self.nested_request = Some(cx.spawn(async move |workspace, cx| {
-            let nested = cx
+        let min_bytes = summary.logical_bytes / TREE_DETAIL;
+        self.tree_request = Some(cx.spawn(async move |workspace, cx| {
+            let target = folder.clone();
+            let tree = cx
                 .background_spawn(async move {
-                    let store = storage::open()?;
-                    let mut nested = HashMap::new();
-                    for (index, path) in folders {
-                        let summary = store
-                            .folder_summary(scan_id, &path)
-                            .map_err(io::Error::other)?;
-                        let mut entries = summary.entries;
-                        entries.truncate(NESTED_BLOCKS);
-                        nested.insert(index, entries);
-                    }
-                    Ok::<_, io::Error>(nested)
+                    storage::open()?
+                        .space_tree(scan_id, &target, min_bytes)
+                        .map_err(io::Error::other)
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
@@ -188,13 +180,38 @@ impl SpaceMap {
                 if map.folder != folder {
                     return;
                 }
-                match nested {
-                    Ok(nested) => map.nested = nested,
-                    Err(error) => log::warn!("Could not total nested folders: {error}"),
+                match tree {
+                    Ok(tree) => map.tree = Some(Rc::new(tree)),
+                    Err(error) => log::warn!("Could not load the folder tree: {error}"),
                 }
                 cx.notify();
             });
         }));
+    }
+
+    /// A click in the deep treemap: a top-level file shows in the inspector; anything else
+    /// opens the deepest folder holding it.
+    fn open_hit(&mut self, hit: deep::Hit, cx: &mut Context<Workspace>) {
+        let folder = if hit.is_folder {
+            hit.path.as_path()
+        } else {
+            hit.path.parent().unwrap_or(Path::new(""))
+        };
+        if !folder.as_os_str().is_empty() {
+            let folder = self.folder.join(folder);
+            self.open_folder(folder, cx);
+            return;
+        }
+        let index = self.summary.as_ref().and_then(|summary| {
+            summary
+                .entries
+                .iter()
+                .position(|entry| entry.name == hit.path.as_os_str())
+        });
+        if let Some(index) = index.filter(|_| !hit.small_entries) {
+            self.selected = Some(index);
+            cx.notify();
+        }
     }
 
     /// Opens a folder entry, or shows a file entry in the inspector.
@@ -892,7 +909,12 @@ impl SpaceMap {
         width: f32,
         fixed_height: Option<f32>,
         cx: &Context<Workspace>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
+        if let Some(tree) = &self.tree {
+            return self
+                .deep_treemap(id, tree.clone(), fixed_height, cx)
+                .into_any_element();
+        }
         let theme = cx.theme();
         let entries = &summary.entries[..summary.entries.len().min(MAX_BLOCKS)];
         let sizes: Vec<u64> = entries.iter().map(|entry| entry.logical_bytes).collect();
@@ -920,9 +942,6 @@ impl SpaceMap {
                 continue;
             }
             let (box_width, box_height) = (block_width - 2.0 * GUTTER, block_height - 2.0 * GUTTER);
-            let nested = self.nested.get(&index).and_then(|entries| {
-                nested_blocks(entries, box_width, box_height, label, theme.background)
-            });
             // A gutter around each box lets its shadow separate it from its neighbours.
             map = map.child(
                 div()
@@ -951,12 +970,109 @@ impl SpaceMap {
                             ))
                             .text_xs()
                             .text_color(on_type_color())
-                            .child(label.render(entry))
-                            .children(nested),
+                            .child(label.render(entry)),
                     ),
             );
         }
-        map
+        map.into_any_element()
+    }
+
+    /// Every folder level of `tree` on one canvas. Hovering names the box under the mouse.
+    fn deep_treemap(
+        &self,
+        id: &'static str,
+        tree: Rc<SpaceNode>,
+        fixed_height: Option<f32>,
+        cx: &Context<Workspace>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let selected_child = self
+            .selected
+            .and_then(|index| self.summary.as_ref()?.entries.get(index))
+            .and_then(|entry| {
+                tree.children
+                    .iter()
+                    .position(|child| child.name == entry.name)
+            });
+        let hovered_tile = self
+            .hovered
+            .filter(|(map, _)| *map == id)
+            .map(|(_, tile)| tile);
+        let caption = hovered_tile
+            .and_then(|tile| deep::hit(&self.layouts, id, tile))
+            .map(|hit| {
+                let name = match (hit.small_entries, hit.path.as_os_str().is_empty()) {
+                    (true, true) => "Small files".to_owned(),
+                    (true, false) => format!("{} · small files", hit.path.display()),
+                    (false, _) => hit.path.display().to_string(),
+                };
+                format!("{name} · {}", format_bytes(hit.logical_bytes))
+            });
+        let map = div()
+            .id(id)
+            .relative()
+            .w_full()
+            .overflow_hidden()
+            .cursor_pointer()
+            .child(deep::deep_canvas(
+                id,
+                tree,
+                self.layouts.clone(),
+                deep::Highlight {
+                    selected_child,
+                    hovered_tile,
+                    ring: theme.foreground,
+                    small_entries: theme.muted,
+                    background: theme.background,
+                },
+            ))
+            .on_mouse_move(
+                cx.listener(move |workspace, event: &MouseMoveEvent, _, cx| {
+                    let map = &mut workspace.space_map;
+                    let hovered =
+                        deep::tile_at(&map.layouts, id, event.position).map(|tile| (id, tile));
+                    if map.hovered != hovered {
+                        map.hovered = hovered;
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_hover(cx.listener(move |workspace, hovered: &bool, _, cx| {
+                let map = &mut workspace.space_map;
+                if !*hovered && map.hovered.is_some_and(|(map, _)| map == id) {
+                    map.hovered = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |workspace, event: &ClickEvent, _, cx| {
+                let map = &mut workspace.space_map;
+                let hit = deep::tile_at(&map.layouts, id, event.position())
+                    .and_then(|tile| deep::hit(&map.layouts, id, tile));
+                if let Some(hit) = hit {
+                    map.open_hit(hit, cx);
+                }
+            }))
+            .when_some(caption, |map, caption| {
+                map.child(
+                    div()
+                        .absolute()
+                        .left_2()
+                        .bottom_2()
+                        .max_w(relative(0.9))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.0))
+                        .bg(theme.popover)
+                        .text_color(theme.popover_foreground)
+                        .text_xs()
+                        .text_ellipsis()
+                        .child(caption),
+                )
+            });
+        match fixed_height {
+            Some(height) => map.h(px(height)).flex_shrink_0(),
+            None => map.h_full(),
+        }
     }
 
     fn inspector(
@@ -1098,16 +1214,6 @@ impl BoxLabel {
         }
     }
 
-    /// Room the label takes at the top of its box.
-    fn height(self) -> f32 {
-        match self {
-            // Padding plus two or one 19 px text lines, plus a little air.
-            Self::NameAndSize => 46.0,
-            Self::Name => 27.0,
-            Self::Icon | Self::Blank => HOLDER_EDGE,
-        }
-    }
-
     /// The name is bold in full ink; the size underneath is the same ink, dimmed.
     fn render(self, entry: &FolderEntry) -> gpui_kit::AnyElement {
         let name = || {
@@ -1179,87 +1285,11 @@ fn box_shadow(lift: f32, selected: Option<Hsla>) -> Vec<gpui_kit::BoxShadow> {
 const GUTTER: f32 = 1.5;
 /// Space between a box's edge and its label.
 const BOX_PADDING: f32 = 5.0;
-/// Space between a holder and its parent box's edge.
-const HOLDER_EDGE: f32 = 2.0;
-/// Space inside a holder around the sub-boxes, and around each sub-box.
-const HOLDER_PADDING: f32 = 3.0;
-const CHILD_GAP: f32 = 1.5;
 
 /// A corner radius no more than a third of the box's shorter side, so small boxes stay
 /// boxes instead of turning into pills and dots.
 fn corner(width: f32, height: f32, largest: f32) -> f32 {
     largest.min(width.min(height) / 3.0).max(0.0)
-}
-
-/// A folder's own entries inside its `width` × `height` box, under its label: one rounded
-/// holder in the app background colour, like a province on a map, with the sub-boxes
-/// floating in it, each in its own type colour and labelled as far as its size allows.
-/// Nothing when the holder would be too small to show its contents.
-fn nested_blocks(
-    entries: &[FolderEntry],
-    width: f32,
-    height: f32,
-    label: BoxLabel,
-    holder: Hsla,
-) -> Option<gpui_kit::Div> {
-    let top = label.height();
-    let (holder_width, holder_height) = (width - 2.0 * HOLDER_EDGE, height - top - HOLDER_EDGE);
-    let (inner_width, inner_height) = (
-        holder_width - 2.0 * HOLDER_PADDING,
-        holder_height - 2.0 * HOLDER_PADDING,
-    );
-    if inner_width < 40.0 || inner_height < 24.0 {
-        return None;
-    }
-    let sizes: Vec<u64> = entries.iter().map(|entry| entry.logical_bytes).collect();
-    let mut area = div()
-        .absolute()
-        .top(px(HOLDER_PADDING))
-        .left(px(HOLDER_PADDING))
-        .right(px(HOLDER_PADDING))
-        .bottom(px(HOLDER_PADDING));
-    for block in treemap(&sizes, inner_width / inner_height) {
-        let entry = &entries[block.index];
-        let (child_width, child_height) = (
-            block.width * inner_width - 2.0 * CHILD_GAP,
-            block.height * inner_height - 2.0 * CHILD_GAP,
-        );
-        if child_width < 3.0 || child_height < 3.0 {
-            continue;
-        }
-        let label = BoxLabel::fits(child_width, child_height);
-        area = area.child(
-            div()
-                .absolute()
-                .left(relative(block.x))
-                .top(relative(block.y))
-                .w(relative(block.width))
-                .h(relative(block.height))
-                .p(px(CHILD_GAP))
-                .child(
-                    div()
-                        .size_full()
-                        .p(px(4.0))
-                        .rounded(px(corner(child_width, child_height, 7.0)))
-                        .overflow_hidden()
-                        .bg(box_fill(type_color(entry.main_type)))
-                        .shadow(box_shadow(2.0, None))
-                        .child(label.render(entry)),
-                ),
-        );
-    }
-    Some(
-        div()
-            .absolute()
-            .left(px(HOLDER_EDGE))
-            .right(px(HOLDER_EDGE))
-            .bottom(px(HOLDER_EDGE))
-            .top(px(top))
-            .rounded(px(corner(holder_width, holder_height, 8.0)))
-            .overflow_hidden()
-            .bg(holder)
-            .child(area),
-    )
 }
 
 /// The years worth a bar: at least 2% of the busiest year's bytes, the latest ten of them,

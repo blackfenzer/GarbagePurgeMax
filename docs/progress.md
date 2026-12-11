@@ -1,5 +1,11 @@
 # Development progress
 
+## 2026-12-11 · Deep Space Map treemap
+
+`ScanStore::space_tree` reads a folder's file rows in key order, keeping a stack of open folders, and builds the whole subtree in one pass. Entries under a size floor (the folder's total / 50,000) fold into their parent's `small_bytes`, so the tree only holds what can be drawn. `space_map/deep.rs` squarifies every level into one flat tile list, cached by map id until the tree or the map size changes. It paints one quad per tile on a canvas, with labels on at most 300 tiles. Hit tests scan the tiles backwards, so the deepest box under the mouse wins. Clicking opens the deepest folder holding the box, and clicking a top-level file selects it. The old nested sub-boxes (`load_nested`, `nested_blocks`) are gone; the styled top-level boxes remain as the loading fallback.
+
+Checks on macOS 27.2 (Apple Silicon): rustfmt, strict Clippy and the workspace tests passed, including the new `space_tree` store test and the deep layout and hit-test tests. The UI smoke run passed; its screenshots show the nested frames in both themes and the Amber Deck mini-map. Release benchmark on 1M synthetic files: `space_tree` at the root took 376 ms with the floor and 427 ms without, against 376 ms for `folder_summary`. Still unchecked: a real large scan with tens of thousands of boxes (frame time and hover feel), and the Windows build, where path keys are UTF-16 but are still read in key order.
+
 ## 2026-11-22 · 0.4.0 development release
 
 Bumped the workspace to 0.4.0 and tagged `v0.4.0`. On macOS 27.2 (Apple Silicon, Rust 1.100.0): fmt, Clippy (with and without `ui-smoke`), **115 Rust tests**, the SQLite schema tests, the packaging tests, the UI smoke run and the Windows lint all passed. `target/packages/Storage-Clinic-0.4.0-macos-arm64.zip` was built with `.github/scripts/package.py` and passed `verify_package.py` for 0.4.0 / macos-arm64. It is unsigned and not notarized. It is published as the GitHub pre-release `v0.4.0` with that zip attached.

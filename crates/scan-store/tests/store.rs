@@ -6,7 +6,7 @@ use rusqlite::Connection;
 use scan_engine::{CleanupKind, FileRecord, ScanProgress, ScanSummary, SimilarImage};
 use scan_store::{
     DuplicateEvidence, FileFilter, FileSort, FileTypeTotal, FolderEntry, FolderSummary,
-    RegenerableCache, ReviewGroup, ScanStore, SimilarImageEvidence,
+    RegenerableCache, ReviewGroup, ScanStore, SimilarImageEvidence, SpaceNode,
 };
 
 #[test]
@@ -389,6 +389,57 @@ fn totals_each_folder_level_for_the_space_map() -> Result<(), Box<dyn std::error
         store.folder_summary(scan.id, &root.join("Missing"))?,
         FolderSummary::default()
     );
+
+    // The deep treemap's tree: files under 3 bytes fold into their folder's small bytes.
+    let node = |name: &str, is_folder, logical_bytes, main_type, children, small_bytes| SpaceNode {
+        name: name.into(),
+        is_folder,
+        logical_bytes,
+        main_type,
+        children,
+        small_bytes,
+    };
+    let file = |name: &str, logical_bytes, main_type| {
+        node(name, false, logical_bytes, main_type, Vec::new(), 0)
+    };
+    let tree = store.space_tree(scan.id, &root, 3)?;
+    assert_eq!(
+        tree.children,
+        [
+            node(
+                "Movies",
+                true,
+                40,
+                "Video",
+                vec![
+                    file("trip.mov", 30, "Video"),
+                    node(
+                        "Old",
+                        true,
+                        8,
+                        "Video",
+                        vec![file("clip.mp4", 8, "Video")],
+                        0
+                    ),
+                ],
+                2,
+            ),
+            node(
+                "Pictures",
+                true,
+                12,
+                "Images",
+                vec![file("a.png", 12, "Images")],
+                0
+            ),
+            file("notes.txt", 5, "Documents"),
+        ]
+    );
+    assert_eq!((tree.logical_bytes, tree.small_bytes), (58, 1));
+    // A folder under the floor folds into its parent whole.
+    let movies = store.space_tree(scan.id, &root.join("Movies"), 9)?;
+    assert_eq!(movies.children, [file("trip.mov", 30, "Video")]);
+    assert_eq!(movies.small_bytes, 10);
     Ok(())
 }
 
@@ -891,6 +942,16 @@ fn folder_summary_speed_on_a_million_files() -> Result<(), Box<dyn std::error::E
             totals.files
         );
     }
+    let started = std::time::Instant::now();
+    let tree = store.space_tree(scan.id, &root, 0)?;
+    println!(
+        "space_tree root, no floor: {:?} ({} top-level)",
+        started.elapsed(),
+        tree.children.len()
+    );
+    let started = std::time::Instant::now();
+    store.space_tree(scan.id, &root, tree.logical_bytes / 50_000)?;
+    println!("space_tree root, 1/50,000 floor: {:?}", started.elapsed());
     let started = std::time::Instant::now();
     store.file_types(scan.id)?;
     println!("file_types: {:?}", started.elapsed());
