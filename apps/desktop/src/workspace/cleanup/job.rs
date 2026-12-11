@@ -13,11 +13,18 @@ use scan_store::{CleanupItem, CleanupSession, CleanupState, QueueEntry, SavedSca
 /// Checks shared by every cleanup: not excluded, inside the scan root, not the root itself,
 /// no linked ancestors, and not the app's own data.
 fn check_location(store: &ScanStore, scan: &SavedScan, source: &Path) -> io::Result<()> {
+    cleanup_engine::validate_ancestors(source)?;
+    // Compare canonical forms only: on Windows `canonicalize` adds `\\?\`, while saved scan
+    // paths keep the plain `C:\…` form of the folder you picked. The item's own name is kept,
+    // so a link is checked as itself, not its target.
+    let source = match source.parent().zip(source.file_name()) {
+        Some((parent, name)) => parent.canonicalize()?.join(name),
+        None => source.to_path_buf(),
+    };
     if let Some(database) = store.database_path() {
-        super::super::exclusions::check_cleanup(source, database)?;
+        super::super::exclusions::check_cleanup(&source, database)?;
     }
     let root = scan.root.canonicalize()?;
-    cleanup_engine::validate_ancestors(source)?;
     if !source.starts_with(&root) || source == root {
         return Err(io::Error::other(
             "Choose an indexed item inside the scan root, not the root itself",
