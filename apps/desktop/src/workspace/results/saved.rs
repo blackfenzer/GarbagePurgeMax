@@ -9,7 +9,9 @@ use scan_store::{DuplicateEvidence, FileTypeTotal, SavedScan};
 use super::super::{Workspace, storage};
 use super::{FileRows, Results};
 
-pub(super) const PAGE_SIZE: u32 = 100;
+/// Rows per page. The table virtualizes, so 1,000 rows cost about one screen of drawing;
+/// the store query stays a few milliseconds on 100,000-file scans.
+pub(super) const PAGE_SIZE: u32 = 1000;
 const SEARCH_DELAY: Duration = Duration::from_millis(175);
 
 pub(super) struct SavedResults {
@@ -87,7 +89,7 @@ impl Results {
             Err(error) => {
                 saved.loading = false;
                 saved.error = Some(format!("Could not apply age filter: {error}"));
-                self.replace_rows(FileRows::from_files(&[], 0, "", None), cx);
+                self.replace_rows(FileRows::from_files(&[], 0, 0, "", None), cx);
                 cx.notify();
                 return;
             }
@@ -129,6 +131,7 @@ impl Results {
                 let rows = FileRows::from_files(
                     &saved.files,
                     saved.scan.large_file_threshold,
+                    saved.scan.progress.logical_bytes,
                     "",
                     Some(&saved.evidence),
                 );
@@ -136,7 +139,7 @@ impl Results {
                 cx.notify();
             });
         }));
-        self.replace_rows(FileRows::from_files(&[], 0, "", None), cx);
+        self.replace_rows(FileRows::from_files(&[], 0, 0, "", None), cx);
         cx.notify();
     }
 }

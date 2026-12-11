@@ -15,14 +15,15 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     searchable_list::SearchableVec,
     select::{Select, SelectEvent, SelectState},
     table::{DataTable, TableDelegate as _, TableEvent, TableState},
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Image, ImageFormat, ParentElement as _,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, Image, ImageFormat, IntoElement,
+    ParentElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
 };
 
 use super::Workspace;
@@ -38,17 +39,10 @@ const AGE_OPTIONS: [(&str, Option<u64>); 3] = [
     ("Older than 30 days", Some(30)),
     ("Older than 1 year", Some(365)),
 ];
-const SORT_OPTIONS: [(&str, FileSort); 5] = [
-    ("Largest first", FileSort::Largest),
-    ("Smallest first", FileSort::Smallest),
-    ("Newest first", FileSort::Newest),
-    ("Oldest first", FileSort::Oldest),
-    ("Name", FileSort::Name),
-];
 
 use super::scan::{LARGE_FILE_BYTES, ScanReport, format_bytes};
 use file_table::FileRows;
-pub(super) use file_table::RowAction;
+pub(super) use file_table::{FileColumn, RowAction};
 use saved::{PAGE_SIZE, SavedResults};
 
 pub(super) struct Results {
@@ -57,7 +51,8 @@ pub(super) struct Results {
     saved: Option<SavedResults>,
     type_filter: Entity<Options>,
     age_filter: Entity<Options>,
-    sort_order: Entity<Options>,
+    /// The store order, chosen by clicking a column header.
+    sort: FileSort,
     exporting: bool,
     /// The saved file shown in the details dialog, by position in `saved.files`.
     detail: Option<usize>,
@@ -81,7 +76,8 @@ impl Results {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search file paths"));
         let table = cx.new(|cx| {
-            TableState::new(FileRows::from_files(&[], 0, "", None), window, cx)
+            TableState::new(FileRows::from_files(&[], 0, 0, "", None), window, cx)
+                .sortable(true)
                 .col_selectable(false)
                 .col_movable(false)
         });
@@ -97,12 +93,12 @@ impl Results {
             }
         });
         let selection = cx.subscribe(&table, |workspace, table, event: &TableEvent, cx| {
-            // Amber Deck has no room for the inspector, so a click opens the details dialog.
+            // Only Workbench has room for the inspector; elsewhere a click opens the details dialog.
             if let TableEvent::SelectRow(row) = event
                 && let Some(index) = table.read(cx).delegate().source_index(*row)
                 && workspace.results.saved.is_some()
             {
-                if workspace.theme == super::theme::AppTheme::AmberDeck {
+                if workspace.theme != super::theme::AppTheme::Workbench {
                     workspace.results.detail = Some(index);
                 }
                 workspace.results.load_thumbnail(index, cx);
@@ -129,9 +125,8 @@ impl Results {
             cx,
         );
         let age_filter = options(AGE_OPTIONS.map(|(label, _)| label).to_vec(), window, cx);
-        let sort_order = options(SORT_OPTIONS.map(|(label, _)| label).to_vec(), window, cx);
         let mut subscriptions = vec![search, selection];
-        for state in [&type_filter, &age_filter, &sort_order] {
+        for state in [&type_filter, &age_filter] {
             subscriptions.push(cx.subscribe(
                 state,
                 |workspace, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
@@ -148,7 +143,7 @@ impl Results {
             saved: None,
             type_filter,
             age_filter,
-            sort_order,
+            sort: FileSort::Largest,
             exporting: false,
             detail: None,
             thumbnail: None,
@@ -180,22 +175,32 @@ impl Results {
                 .checked_sub(1)
                 .and_then(|index| FILE_TYPES.get(index).copied()),
             modified_before: age_cutoff(scan, age_days)?,
-            sort: SORT_OPTIONS
-                .get(row(&self.sort_order))
-                .map_or(FileSort::Largest, |(_, sort)| *sort),
+            sort: self.sort,
             duplicates_only,
         })
     }
 
-    fn sort_label(&self, cx: &App) -> &'static str {
-        let row = self
-            .sort_order
-            .read(cx)
-            .selected_index(cx)
-            .map_or(0, |index| index.row);
-        SORT_OPTIONS
-            .get(row)
-            .map_or(SORT_OPTIONS[0].0, |(label, _)| label)
+    fn sort_label(&self) -> &'static str {
+        match self.sort {
+            FileSort::Largest => "Largest first",
+            FileSort::Smallest => "Smallest first",
+            FileSort::Newest => "Newest first",
+            FileSort::Oldest => "Oldest first",
+            FileSort::Name => "By name",
+        }
+    }
+
+    /// Shows the given table columns (Name always stays) and keeps them for later pages.
+    pub(super) fn set_columns(&mut self, shown: &[FileColumn], cx: &mut Context<Workspace>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_columns(shown);
+            table.refresh(cx);
+            cx.notify();
+        });
+    }
+
+    pub(super) fn columns(&self, cx: &App) -> Vec<FileColumn> {
+        self.table.read(cx).delegate().columns().to_vec()
     }
 
     pub(super) fn show_scan(&mut self, report: &ScanReport, cx: &mut Context<Workspace>) {
@@ -205,7 +210,13 @@ impl Results {
         }
         self.saved = None;
         let query = self.input.read(cx).value();
-        let rows = FileRows::from_files(&report.largest_files, LARGE_FILE_BYTES, &query, None);
+        let rows = FileRows::from_files(
+            &report.largest_files,
+            LARGE_FILE_BYTES,
+            report.summary.progress.logical_bytes,
+            &query,
+            None,
+        );
         self.replace_rows(rows, cx);
     }
 
@@ -220,8 +231,23 @@ impl Results {
         } else {
             rows
         };
+        // Saved scans sort in the store when a column header is clicked.
+        let on_sort = self.saved.is_some().then(|| {
+            let workspace = self.workspace.clone();
+            std::rc::Rc::new(move |sort, _: &mut Window, cx: &mut App| {
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.results.sort = sort;
+                    workspace.results.load_page(0, false, cx);
+                });
+            }) as file_table::SortAction
+        });
+        let sort = self.sort;
         self.table.update(cx, |table, cx| {
             let columns = table.delegate().columns_count(cx);
+            let mut rows = rows.with_view_of(table.delegate());
+            if let Some(on_sort) = on_sort {
+                rows.set_sort(sort, on_sort);
+            }
             *table.delegate_mut() = rows;
             // The table caches its columns; reload them when the action column comes or goes.
             if table.delegate().columns_count(cx) != columns {
@@ -270,7 +296,7 @@ impl Results {
                         "Files {}–{} · {}",
                         saved.offset + 1,
                         saved.offset + saved.files.len() as u64,
-                        self.sort_label(cx)
+                        self.sort_label()
                     )
                 };
                 let detail = selected
@@ -546,13 +572,7 @@ impl Results {
                                         .accessibility_label("Last modified"),
                                 ),
                             )
-                            .child(
-                                div().w(px(150.)).child(
-                                    Select::new(&self.sort_order)
-                                        .small()
-                                        .accessibility_label("Sort order"),
-                                ),
-                            )
+                            .child(self.columns_menu(cx))
                     }))
                     .children(
                         (!scope.is_empty()).then(|| div().text_sm().text_color(muted).child(scope)),
@@ -565,7 +585,8 @@ impl Results {
                             .flex_col()
                             .map(|table| {
                                 if stacked {
-                                    table.h(px(440.))
+                                    // About 14 rows; the table scrolls inside on both axes.
+                                    table.h(px(560.))
                                 } else {
                                     table.flex_1().min_h(px(320.))
                                 }
@@ -580,6 +601,38 @@ impl Results {
             )
             // Stacked, the details dialog takes the inspector's place.
             .when(!stacked, |page| page.child(inspector::render(detail, cx)))
+    }
+
+    /// A Columns button whose menu shows or hides each table column; Name always stays.
+    fn columns_menu(&self, cx: &Context<Workspace>) -> impl IntoElement {
+        let workspace = cx.entity().downgrade();
+        let shown = self.columns(cx);
+        Button::new("file-columns")
+            .small()
+            .icon(Icon::new(IconName::Columns3))
+            .label("Columns")
+            .dropdown_menu(move |mut menu, _, _| {
+                for column in FileColumn::ALL.into_iter().skip(1) {
+                    let workspace = workspace.clone();
+                    let on = shown.contains(&column);
+                    menu = menu.item(PopupMenuItem::new(column.label()).checked(on).on_click(
+                        move |_, _, cx| {
+                            let _ = workspace.update(cx, |workspace, cx| {
+                                workspace.toggle_file_column(column, cx);
+                            });
+                        },
+                    ));
+                }
+                let workspace = workspace.clone();
+                menu.separator()
+                    .item(
+                        PopupMenuItem::new("Reset to default").on_click(move |_, _, cx| {
+                            let _ = workspace.update(cx, |workspace, cx| {
+                                workspace.set_file_columns(&FileColumn::DEFAULT, cx);
+                            });
+                        }),
+                    )
+            })
     }
 
     /// The saved file at `index` and its scan, for Move to Trash.

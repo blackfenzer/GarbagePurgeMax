@@ -852,7 +852,7 @@ fn risk_cell(risk: RiskAssessment, cx: &Context<Workspace>) -> Div {
         )
 }
 
-fn date(time: Option<SystemTime>) -> String {
+pub(super) fn date(time: Option<SystemTime>) -> String {
     time.and_then(|time| jiff::Timestamp::try_from(time).ok())
         .map(|time| time.strftime("%F").to_string())
         .unwrap_or_else(|| "—".into())

@@ -5,6 +5,7 @@ use std::thread;
 
 use scan_engine::{DEFAULT_IMAGE_WORKERS, ScanScope};
 
+use super::results::FileColumn;
 use super::storage;
 
 const FILE_NAME: &str = "preferences";
@@ -19,6 +20,8 @@ pub(super) struct Preferences {
     pub auto_analyze: bool,
     /// The terms version last accepted; 0 until the first-run terms are accepted.
     pub terms_accepted: u32,
+    /// The file table's shown columns, one bit per `FileColumn::ALL` position.
+    pub file_columns: u16,
 }
 
 impl Default for Preferences {
@@ -28,6 +31,7 @@ impl Default for Preferences {
             smart_scope: true,
             auto_analyze: true,
             terms_accepted: 0,
+            file_columns: columns_mask(&FileColumn::DEFAULT),
         }
     }
 }
@@ -50,6 +54,11 @@ impl Preferences {
                 }
                 ("smart_scope", flag) => preferences.smart_scope = flag != "0",
                 ("auto_analyze", flag) => preferences.auto_analyze = flag != "0",
+                ("file_columns", mask) => {
+                    if let Ok(mask) = mask.parse() {
+                        preferences.file_columns = mask;
+                    }
+                }
                 ("terms_accepted", version) => {
                     preferences.terms_accepted = version.parse().unwrap_or(0);
                 }
@@ -61,11 +70,12 @@ impl Preferences {
 
     pub(super) fn save(&self) {
         let text = format!(
-            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\n",
+            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\nfile_columns={}\n",
             self.analysis_workers,
             u8::from(self.smart_scope),
             u8::from(self.auto_analyze),
-            self.terms_accepted
+            self.terms_accepted,
+            self.file_columns
         );
         let saved = storage::database_path().and_then(|database| {
             fs::create_dir_all(
@@ -80,6 +90,15 @@ impl Preferences {
         }
     }
 
+    pub(super) fn file_columns(&self) -> Vec<FileColumn> {
+        FileColumn::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|(bit, _)| self.file_columns & (1 << bit) != 0)
+            .map(|(_, column)| column)
+            .collect()
+    }
+
     pub(super) fn scope(&self) -> ScanScope {
         if self.smart_scope {
             ScanScope::Smart
@@ -92,4 +111,12 @@ impl Preferences {
 /// The most analysis workers worth offering: one per CPU core.
 pub(super) fn max_workers() -> usize {
     thread::available_parallelism().map_or(1, usize::from)
+}
+
+pub(super) fn columns_mask(columns: &[FileColumn]) -> u16 {
+    FileColumn::ALL
+        .into_iter()
+        .enumerate()
+        .filter(|(_, column)| columns.contains(column))
+        .fold(0, |mask, (bit, _)| mask | (1 << bit))
 }

@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use gpui_kit::assets::{Assets, icon_assets};
-use gpui_kit::{AssetSource, Result, SharedString};
+use gpui_kit::{App, AssetSource, Result, SharedString};
 
 icon_assets!(
     ExtraIcons,
@@ -16,14 +16,42 @@ icon_assets!(
         ArchiveRestore,
         Clock,
         CircleStop,
-        Trash
+        Trash,
+        Settings,
+        Columns3,
+        Hourglass
     ]
 );
+
+/// Plus Jakarta Sans (SIL OFL 1.1, `assets/fonts/OFL-PlusJakartaSans.txt`), the Clinical
+/// theme's `font.family`. Static weights, because GPUI picks a face per weight.
+const FONTS: [&[u8]; 4] = [
+    include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf"),
+];
+
+/// Registers the bundled fonts; without them the theme falls back to the system font.
+pub(crate) fn load_fonts(cx: &App) {
+    let fonts = FONTS.into_iter().map(Cow::Borrowed).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        log::warn!("Could not load the bundled fonts: {error}");
+    }
+}
+
+/// The Clinical theme's colour logo: an hourglass of blended colours.
+pub(crate) const CLINICAL_LOGO: &str = "brand/clinical.svg";
 
 pub(crate) struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == CLINICAL_LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/brand/clinical.svg"
+            ))));
+        }
         if let Some(bytes) = crate::file_icons::load(path) {
             return Ok(Some(Cow::Borrowed(bytes)));
         }

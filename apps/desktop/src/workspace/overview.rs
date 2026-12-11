@@ -47,12 +47,12 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> impl Int
 }
 
 /// A bento tile two columns wide; tiles wrap onto new rows as the window narrows.
-fn wide(card: Div) -> Div {
+pub(super) fn wide(card: Div) -> Div {
     card.flex_grow(2.0).flex_basis(px(560.0)).min_w(px(320.0))
 }
 
 /// A bento tile one column wide.
-fn narrow(card: Div) -> Div {
+pub(super) fn narrow(card: Div) -> Div {
     card.flex_grow(1.0).flex_basis(px(280.0)).min_w(px(260.0))
 }
 
@@ -193,7 +193,7 @@ fn hero_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     )
 }
 
-fn disk_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn disk_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     let theme = cx.theme();
     let tile = card("Disk", cx);
     let Some(report) = workspace
@@ -265,7 +265,7 @@ fn disk_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     }
 }
 
-fn analysis_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn analysis_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     let theme = cx.theme();
     let scan = &workspace.scan;
     let preferences = workspace.preferences;
@@ -494,7 +494,7 @@ fn analysis_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     )
 }
 
-fn types_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn types_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     let theme = cx.theme();
     let tile = card("Storage by type · latest saved scan", cx);
     let Some(types) = workspace
@@ -656,7 +656,7 @@ fn caches_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     tile
 }
 
-fn scope_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn scope_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     let theme = cx.theme();
     let smart = workspace.preferences.smart_scope;
     let mut tile = card("Smart scope", cx)
@@ -737,7 +737,7 @@ fn fraction_of(part: f32, whole: f32) -> f32 {
     }
 }
 
-fn exclusions_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn exclusions_card(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
     let exclusions = &workspace.exclusions;
     let disabled = workspace.exclusion_controls_disabled();
     let rows = exclusions.paths.iter().enumerate().map(|(index, path)| {

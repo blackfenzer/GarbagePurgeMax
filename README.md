@@ -48,7 +48,7 @@ After a scan, Overview shows the containing volume's OS-reported capacity and av
 
 ## Download
 
-Each [GitHub release](https://github.com/blackfenzer/GarbagePurgeMax/releases) has `Storage-Clinic-<version>-macos-arm64.dmg` (open it and drag the app to Applications) and `Storage-Clinic-<version>-windows-x64.exe` / `-windows-arm64.exe` (run directly; most Windows PCs are x64). The builds are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn first. Pushing a `v*` tag runs [the release workflow](.github/workflows/release.yml) that builds them.
+Each [GitHub release](https://github.com/blackfenzer/GarbagePurgeMax/releases) has `Storage-Clinic-<version>-macos-arm64.dmg` (open it and drag the app to Applications) and, for Windows, `Storage-Clinic-<version>-windows-x64-setup.exe` (installer with Start menu entry, optional desktop shortcut and uninstaller) or the standalone `Storage-Clinic-<version>-windows-x64.exe`; `-arm64` builds are for Windows on ARM, and most Windows PCs are x64. On first open the app asks you to accept its terms of use. The builds are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn first. Pushing a `v*` tag runs [the release workflow](.github/workflows/release.yml) that builds them.
 
 ## Unsigned development package
 

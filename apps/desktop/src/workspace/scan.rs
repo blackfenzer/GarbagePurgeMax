@@ -257,6 +257,16 @@ impl Workspace {
                 if self.results.saved_scan().map(|scan| scan.id) == Some(report.saved.id) {
                     self.results.open_saved(report.saved.clone(), cx);
                 }
+                let groups = report.saved.duplicate_group_count + report.saved.similar_group_count;
+                if !report.cancelled && groups > 0 {
+                    let message = format!(
+                        "Found {} and {}.",
+                        count(report.saved.duplicate_group_count, "duplicate group"),
+                        count(report.saved.similar_group_count, "similar-image group")
+                    );
+                    // Review already holds this scan's groups, so the button only switches page.
+                    self.show_toast(message, Some(("Open Review", super::Page::Review)), cx);
+                }
                 self.review.open(Some(report.saved), cx);
                 self.overview.load(cx);
             }

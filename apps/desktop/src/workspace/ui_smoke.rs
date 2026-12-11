@@ -42,7 +42,10 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     let platform = gpui_kit::platform::current_platform(false);
     let mut cx =
         VisualTestAppContext::with_asset_source(platform, Arc::new(crate::assets::AppAssets));
-    cx.update(gpui_kit::init);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::assets::load_fonts(cx);
+    });
     let window: WindowHandle<Workspace> = cx
         .open_offscreen_window(size(px(1280.0), px(820.0)), |window, cx| {
             cx.new(|cx| Workspace::new(window, cx))
@@ -111,6 +114,23 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     ensure(error.is_none(), &format!("the scan succeeded: {error:?}"))?;
     ensure(scan_id.is_some(), "the scan was saved")?;
 
+    // Analysis that finds groups raises a toast whose button opens Review.
+    let toast = window.update(&mut cx, |workspace, _, _| {
+        workspace
+            .toast
+            .as_ref()
+            .map(|toast| (toast.message.clone(), toast.action.map(|(_, page)| page)))
+    })?;
+    ensure(
+        matches!(&toast, Some((message, Some(Page::Review))) if message.contains("duplicate group")),
+        &format!("finished analysis raised a Review toast: {toast:?}"),
+    )?;
+    capture(&mut cx, window.into(), &shots.join("analysis-toast.png"))?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.toast = None;
+        cx.notify();
+    })?;
+
     for theme in AppTheme::ALL {
         window.update(&mut cx, |workspace, _, cx| {
             use_theme(workspace, theme, cx);
@@ -123,6 +143,21 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
             settle(&mut cx);
             let file = shots.join(format!("{}-{name}.png", slug(theme.label())));
             capture(&mut cx, window.into(), &file)?;
+            if page == Page::SpaceMap {
+                // Wheel down over the list (Workbench) or the map panel (Amber Deck): a long
+                // folder must scroll so the rest of the page stays reachable.
+                cx.simulate_event(
+                    window.into(),
+                    gpui::ScrollEvent {
+                        position: gpui::point(px(420.0), px(560.0)),
+                        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -40.0)),
+                        ..Default::default()
+                    },
+                );
+                settle(&mut cx);
+                let file = shots.join(format!("{}-{name}-scrolled.png", slug(theme.label())));
+                capture(&mut cx, window.into(), &file)?;
+            }
         }
     }
 
@@ -354,6 +389,13 @@ fn write_fixture(root: &Path) -> std::io::Result<()> {
         let path = root.join("Pictures").join(name);
         fs::create_dir_all(path.parent().expect("pictures folder"))?;
         image.save(&path).map_err(std::io::Error::other)?;
+    }
+    // A long Space Map list at the root, to check every view still scrolls to its controls.
+    for index in 0..120 {
+        file(
+            &format!("note-{index:03}.txt"),
+            format!("note {index}").into_bytes(),
+        )?;
     }
     Ok(())
 }
