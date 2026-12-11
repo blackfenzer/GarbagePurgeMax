@@ -133,6 +133,7 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.cleanup.busy = false;
                 workspace.cleanup.load(0, cx);
+                workspace.refresh_after_move(cx);
                 if let Some(prompt) = &mut workspace.trash {
                     let (moved, message) =
                         result.unwrap_or_else(|error| (false, format!("Not moved: {error}")));

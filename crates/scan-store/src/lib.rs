@@ -321,7 +321,7 @@ impl ScanStore {
         offset: u64,
     ) -> rusqlite::Result<Vec<DirectoryRecord>> {
         let mut statement = self.0.prepare_cached(
-            "SELECT path_key FROM directories WHERE scan_id = ?1 AND empty = 1 ORDER BY path_key LIMIT ?2 OFFSET ?3"
+            "SELECT path_key FROM directories WHERE scan_id = ?1 AND empty = 1 AND path_key NOT IN (SELECT source_key FROM cleanup_items WHERE state IN ('moving', 'trashed', 'restoring') AND updated_unix_ms >= (SELECT started_unix_ms FROM scans WHERE id = ?1)) ORDER BY path_key LIMIT ?2 OFFSET ?3"
         )?;
         statement
             .query_map(params![scan_id, limit, sqlite_integer(offset)?], |row| {

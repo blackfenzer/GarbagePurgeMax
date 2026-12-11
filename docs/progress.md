@@ -1,5 +1,9 @@
 # Development progress
 
+## 2026-12-12 · Moved items leave Clean up
+
+Clean up and the files table read the saved scan, so items moved to the Trash stayed listed and a second click failed with "os error 2". The file, duplicate, similar-image and empty-folder queries now leave out paths the cleanup journal holds as moving, trashed or restoring since the scan began; group counts are recomputed and a group with one copy left drops out. After a move, restore or reconcile, Clean up and the files table reload. A restored item comes back. Files inside a folder moved from Space still show until the next scan. Checks on macOS 27.2: strict Clippy, workspace tests (new `moved_items_leave_the_lists_until_restored`), the schema test and the UI smoke run.
+
 ## 2026-12-12 · Clean up: hints, similar images, fixed side panels
 
 Clean up keeps the findings nav and the queue tray fixed and scrolls only the list. Each finding has a one-line how-to under its title, and every checkbox and Keep pill names its effect in a tooltip. Similar images can now be queued: Keep appears on their images too (the largest is kept by default), ticking the group queues the rest, and every copy in an open group, exact or similar, has its own checkbox. Similar images are queued through `job::prepare_chosen` as your own picks (`Workspace::queue_picked`), like Move to Trash in Space, because they carry no verified-copy or candidate evidence; the move is still confirmed and rechecked. The UI smoke run now queues an exact group, an empty folder and a similar-image group and asserts each lands in the queue (`clean-up-queued.png`, `clean-up-similar.png`). An empty folder in a protected location stays unqueueable; its checkbox is faded with the reason in a tooltip. Checks on macOS 27.2: strict Clippy with and without `ui-smoke`, workspace tests and the UI smoke run.

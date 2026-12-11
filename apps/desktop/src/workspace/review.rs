@@ -126,6 +126,18 @@ impl Review {
         }
     }
 
+    /// Reloads the current finding and the totals, keeping the selected rule.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Workspace>) {
+        if self.scan.is_none() {
+            return;
+        }
+        if self.kind == ReviewKind::CleanupCandidates {
+            self.wanted_group = self.selected_group;
+        }
+        self.load_groups(self.offset, cx);
+        self.load_findings(cx);
+    }
+
     fn load_findings(&mut self, cx: &mut Context<Workspace>) {
         self.findings = None;
         let Some(scan) = &self.scan else {

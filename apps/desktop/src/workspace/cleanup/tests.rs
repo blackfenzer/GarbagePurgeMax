@@ -125,6 +125,43 @@ impl TrashBackend for TestTrash {
 }
 
 #[test]
+fn moved_items_leave_the_lists_until_restored() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let scan_id = fixture.scan.id;
+    let names = |store: &ScanStore| -> rusqlite::Result<Vec<String>> {
+        Ok(store
+            .files(scan_id, ".bin", 100, 0)?
+            .into_iter()
+            .filter_map(|file| Some(file.path.file_name()?.to_string_lossy().into_owned()))
+            .collect())
+    };
+    let groups = |store: &ScanStore| {
+        store
+            .duplicate_groups(scan_id, 100, 0)
+            .map(|groups| groups.len())
+    };
+    let store = fixture.store()?;
+    assert!(names(&store)?.contains(&"a.bin".to_string()));
+    let duplicate_groups = groups(&store)?;
+    assert!(duplicate_groups >= 1);
+
+    let id = fixture.queue("a.bin", Some("b.bin"))?;
+    let backend = fixture.backend()?;
+    let cancel = AtomicBool::new(false);
+    job::execute(&mut fixture.store()?, &[id], &backend, &cancel, |_, _| {})?;
+    // In the Trash: neither listed nor counted as a duplicate any more.
+    let store = fixture.store()?;
+    assert!(!names(&store)?.contains(&"a.bin".to_string()));
+    assert_eq!(groups(&store)?, duplicate_groups - 1);
+
+    job::restore(&mut fixture.store()?, id, &backend, &cancel)?;
+    let store = fixture.store()?;
+    assert!(names(&store)?.contains(&"a.bin".to_string()));
+    assert_eq!(groups(&store)?, duplicate_groups);
+    Ok(())
+}
+
+#[test]
 fn duplicate_cleanup_restores_without_overwriting_and_keeps_history() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let id = fixture.queue("a.bin", Some("b.bin"))?;

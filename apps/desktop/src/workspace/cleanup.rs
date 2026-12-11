@@ -591,6 +591,7 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 workspace.show_page(Page::Recovery);
                 workspace.finish_cleanup(result, cx);
+                workspace.refresh_after_move(cx);
             });
         }));
         cx.notify();
@@ -616,9 +617,21 @@ impl Workspace {
                     Ok("Restored and verified at the original path.".into())
                 })
                 .await;
-            let _ = workspace.update(cx, |workspace, cx| workspace.finish_cleanup(result, cx));
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.finish_cleanup(result, cx);
+                workspace.refresh_after_move(cx);
+            });
         }));
         cx.notify();
+    }
+
+    /// Moving or restoring changes what is on disk, so Clean up and the files table reload
+    /// and leave out what is in the Trash.
+    pub(super) fn refresh_after_move(&mut self, cx: &mut Context<Self>) {
+        self.review.refresh(cx);
+        if self.results.is_saved() {
+            self.results.load_page(0, false, cx);
+        }
     }
 
     fn finish_cleanup(&mut self, result: std::io::Result<String>, cx: &mut Context<Self>) {
@@ -648,7 +661,10 @@ impl Workspace {
                     Ok("Original location verified. No file was changed.".into())
                 })
                 .await;
-            let _ = workspace.update(cx, |workspace, cx| workspace.finish_cleanup(result, cx));
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.finish_cleanup(result, cx);
+                workspace.refresh_after_move(cx);
+            });
         }));
         cx.notify();
     }

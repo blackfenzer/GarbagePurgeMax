@@ -74,7 +74,12 @@ impl Results {
 
     /// Loads the files from `offset` in place of the rows shown. The old rows stay on screen
     /// until the new ones arrive, so the page keeps its height and scroll position.
-    pub(super) fn load_page(&mut self, offset: u64, debounce: bool, cx: &mut Context<Workspace>) {
+    pub(in crate::workspace) fn load_page(
+        &mut self,
+        offset: u64,
+        debounce: bool,
+        cx: &mut Context<Workspace>,
+    ) {
         self.fetch(offset, debounce, false, cx);
     }
 
