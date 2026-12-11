@@ -20,7 +20,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> io::Result<Self> {
         let temporary = tempfile::tempdir()?;
-        let root = temporary.path().canonicalize()?;
+        // The plain path a folder picker returns: on Windows, without the `\\?\` that
+        // `canonicalize` adds. Cleanup must accept items under it.
+        let root = PathBuf::from(crate::workspace::exclusions::path_label(
+            &temporary.path().canonicalize()?,
+        ));
         let tree = root.join("tree");
         fs::create_dir(&tree)?;
         fs::write(tree.join("a.bin"), b"verified duplicate")?;
