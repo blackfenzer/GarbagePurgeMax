@@ -1,0 +1,75 @@
+name: Release
+
+# Push a tag like v0.4.1 to build and attach downloads to the GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "Storage Clinic ${GITHUB_REF_NAME#v}" --notes "Unsigned development build."
+
+  macos:
+    needs: create-release
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      STORAGE_CLINIC_TOOLCHAIN: 1.100.0-aarch64-apple-darwin
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$STORAGE_CLINIC_TOOLCHAIN" --profile minimal --no-self-update
+      - name: Build and verify the app package
+        run: rustup run "$STORAGE_CLINIC_TOOLCHAIN" python3 -B .github/scripts/package.py
+      - name: Make the DMG and upload
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          zip="target/packages/Storage-Clinic-$version-macos-arm64.zip"
+          mkdir dmg && ditto -x -k "$zip" dmg && ln -s /Applications dmg/Applications
+          dmg_file="target/packages/Storage-Clinic-$version-macos-arm64.dmg"
+          hdiutil create -volname "Storage Clinic" -srcfolder dmg -ov -format UDZO "$dmg_file"
+          gh release upload "$GITHUB_REF_NAME" "$dmg_file" "$zip" -R "$GITHUB_REPOSITORY" --clobber
+
+  windows:
+    needs: create-release
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            triple: x86_64-pc-windows-msvc
+          # Cross-compiled on the x64 runner; ring finds the preinstalled clang.
+          - arch: arm64
+            triple: aarch64-pc-windows-msvc
+    env:
+      STORAGE_CLINIC_TOOLCHAIN: 1.100.0-x86_64-pc-windows-msvc
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install $env:STORAGE_CLINIC_TOOLCHAIN --profile minimal --target ${{ matrix.triple }} --no-self-update
+      - name: Build
+        run: rustup run $env:STORAGE_CLINIC_TOOLCHAIN cargo build --locked --release -p storage-clinic --target ${{ matrix.triple }}
+      - name: Upload the exe
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          exe="Storage-Clinic-$version-windows-${{ matrix.arch }}.exe"
+          cp "target/${{ matrix.triple }}/release/storage-clinic.exe" "$exe"
+          gh release upload "$GITHUB_REF_NAME" "$exe" -R "$GITHUB_REPOSITORY" --clobber

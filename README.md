@@ -46,6 +46,10 @@ Overview also opens your saved history after a restart: the latest scan's findin
 
 After a scan, Overview shows the containing volume's OS-reported capacity and available space. This is a snapshot from the latest scan in this session, separate from folder logical size; it may reflect quotas and shared storage. It is not a reclaimable-space estimate or a live reading. Unavailable statistics leave scan results intact, and cancelled scans skip the query. Volume snapshots are not saved in history or CSV.
 
+## Download
+
+Each [GitHub release](https://github.com/blackfenzer/GarbagePurgeMax/releases) has `Storage-Clinic-<version>-macos-arm64.dmg` (open it and drag the app to Applications) and `Storage-Clinic-<version>-windows-x64.exe` / `-windows-arm64.exe` (run directly; most Windows PCs are x64). The builds are unsigned, so macOS Gatekeeper and Windows SmartScreen will warn first. Pushing a `v*` tag runs [the release workflow](.github/workflows/release.yml) that builds them.
+
 ## Unsigned development package
 
 Run `python3 -B .github/scripts/package.py` on Apple Silicon macOS, or `python -B .github/scripts/package.py` on Windows x64. It builds the locked release executable and writes a ZIP under Cargo's `target/packages` directory. The macOS ZIP contains `Storage Clinic.app`; the Windows ZIP contains `storage-clinic.exe`. Extract before opening. Packages use the same local history as development builds.

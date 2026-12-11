@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 — development, 2026-12-11
+
+- Releases now ship downloads built by GitHub Actions from a `v*` tag: a macOS Apple Silicon `.dmg` (drag to Applications) and ZIP, and standalone Windows `.exe` files for x64 and ARM64 (the ARM64 build is cross-compiled).
+- Windows release builds open without a console window.
+- Windows-only test fixes: verbatim traversal paths, store tests and the age-filter clock resolution.
+
 ## 0.4.0 — development, 2026-11-22
 
 Everything since 0.3.0, grouped by date below: Move to Trash for any chosen file or folder (folders are previewed first and journaled like the queue), a redesigned Review, Files row Details and Trash buttons, the Space Map with a floating rounded treemap and nested folders, the Amber Deck theme with a stats footer, per-theme palettes, colour file icons, smart scan scope and background analysis. Unsigned development build: native Trash acceptance on macOS and the Windows build and runtime are still unverified.

@@ -1,3 +1,6 @@
+// Release builds on Windows open without a console window behind the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod assets;
 mod file_icons;
 mod workspace;
