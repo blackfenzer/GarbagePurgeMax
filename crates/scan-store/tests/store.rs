@@ -682,6 +682,41 @@ fn filters_by_type_and_age_and_sorts_pages() -> Result<(), Box<dyn std::error::E
     Ok(())
 }
 
+#[test]
+fn folder_filter_keeps_files_beneath_the_folder_only() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let mut store = ScanStore::open(&directory.path().join("scans.sqlite3"))?;
+    let mut writer = store.begin_scan(directory.path(), 1_000)?;
+    for (name, bytes) in [
+        ("Movies/trip.mov", 40),
+        ("Movies/Old/clip.mov", 30),
+        ("Movies copy/other.mov", 20),
+        ("notes.txt", 10),
+    ] {
+        writer.insert_file(&file(name, bytes))?;
+    }
+    let scan = writer.finish(&summary(4, false), 0)?;
+    let filter = FileFilter {
+        folder: Some("Movies".into()),
+        ..FileFilter::default()
+    };
+    // "Movies copy" shares the name's prefix but is not beneath the folder.
+    assert_eq!(
+        paths(&store.filtered_files(scan.id, &filter, 10, 0)?),
+        [
+            PathBuf::from("Movies/trip.mov"),
+            PathBuf::from("Movies/Old/clip.mov")
+        ]
+    );
+    assert_eq!(
+        store
+            .filtered_files(scan.id, &FileFilter::default(), 10, 0)?
+            .len(),
+        4
+    );
+    Ok(())
+}
+
 fn file(path: &str, logical_bytes: u64) -> FileRecord {
     FileRecord {
         path: path.into(),

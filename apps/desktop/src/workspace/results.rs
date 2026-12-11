@@ -1,66 +1,70 @@
+//! The Space tab's Files card: the saved scan's files a page at a time, filtered by the
+//! top-bar search, type and age chips and the folder scope, in a hand-drawn table.
+
 mod export;
 mod file_table;
 mod inspector;
 mod saved;
 
-use gpui_kit::base::StyledExt as _;
 use std::io;
-use std::path::PathBuf;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IndexPath, Selectable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
-    menu::{DropdownMenu as _, PopupMenuItem},
-    searchable_list::SearchableVec,
-    select::{Select, SelectEvent, SelectState},
-    table::{DataTable, TableDelegate as _, TableEvent, TableState},
-};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, Image, ImageFormat, IntoElement,
-    ParentElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, Image,
+    ImageFormat, InteractiveElement as _, IntoElement, ParentElement as _, ScrollStrategy,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
+    Window, deferred, div, img, px, uniform_list,
 };
 
 use super::Workspace;
-use scan_engine::{FILE_TYPES, ScanProgress, image_preview, is_hashable_image};
-use scan_store::{FileFilter, FileSort};
-
-type Options = SelectState<SearchableVec<&'static str>>;
-
-const ALL_TYPES: &str = "All types";
-/// Ages are measured from the scan's start, like cleanup candidates.
-const AGE_OPTIONS: [(&str, Option<u64>); 3] = [
-    ("Any age", None),
-    ("Older than 30 days", Some(30)),
-    ("Older than 1 year", Some(365)),
-];
-
 use super::scan::{LARGE_FILE_BYTES, ScanReport, format_bytes};
-use file_table::FileRows;
+use super::ui::{self, Variant, color};
 pub(super) use file_table::{FileColumn, RowAction};
+use file_table::{FileRows, share_label, visible_columns};
 use saved::{PAGE_SIZE, SavedResults};
+use scan_engine::{FileRecord, ScanProgress, image_preview, is_hashable_image};
+use scan_store::{FileFilter, FileSort, SavedScan};
+
+/// Ages are measured from the scan's start, like cleanup candidates.
+const AGE_OPTIONS: [(&str, u64); 2] = [("Older than 30 days", 30), ("Older than 1 year", 365)];
+/// Two text lines: the name and its folder.
+const ROW_HEIGHT: f32 = 52.;
+/// The table scrolls inside after this many rows; the page scrolls around it.
+const VISIBLE_ROWS: usize = 10;
+const ACTIONS_WIDTH: f32 = 44.;
+const CELL_PADDING: f32 = 14.;
 
 pub(super) struct Results {
     input: Entity<InputState>,
-    table: Entity<TableState<FileRows>>,
+    rows: FileRows,
     saved: Option<SavedResults>,
-    type_filter: Entity<Options>,
-    age_filter: Entity<Options>,
+    /// The visible columns, in `FileColumn::ALL` order.
+    columns: Vec<FileColumn>,
+    columns_open: bool,
     /// The store order, chosen by clicking a column header.
     sort: FileSort,
+    file_type: Option<&'static str>,
+    age_days: Option<u64>,
+    /// Whether the table lists only the Space Map's open folder.
+    folder_scope: bool,
+    /// The Space Map's open folder.
+    scope_folder: Option<PathBuf>,
     exporting: bool,
+    /// The saved file picked in the table, by position in `saved.files`.
+    selected: Option<usize>,
     /// The saved file shown in the details dialog, by position in `saved.files`.
     detail: Option<usize>,
-    /// A bounded thumbnail of the inspected image, by its path. GPUI never decodes the file.
+    list: UniformListScrollHandle,
+    /// A bounded thumbnail of the picked image, by its path. GPUI never decodes the file.
     thumbnail: Option<(PathBuf, Arc<Image>)>,
     thumbnail_request: Option<Task<()>>,
-    /// Lets the table's row buttons reach the workspace.
-    workspace: WeakEntity<Workspace>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -69,138 +73,106 @@ impl Results {
         self.saved.is_some()
     }
 
-    pub(super) fn saved_scan(&self) -> Option<&scan_store::SavedScan> {
+    /// The file search, shown in the top bar.
+    pub(super) fn search_input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
+    pub(super) fn saved_scan(&self) -> Option<&SavedScan> {
         self.saved.as_ref().map(|saved| &saved.scan)
     }
 
     pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search file paths"));
-        let table = cx.new(|cx| {
-            TableState::new(FileRows::from_files(&[], 0, 0, "", None), window, cx)
-                .sortable(true)
-                .col_selectable(false)
-                .col_movable(false)
-        });
+        let input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find any file, type or folder"));
         let search = cx.subscribe(&input, |workspace, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
+                // The search lives in the top bar; results show on the Space tab, and the
+                // Space Map lights up matching boxes.
+                workspace.tab = super::clinical::Tab::Space;
                 let query = input.read(cx).value();
+                workspace.space_map.search_for(query.trim());
                 if workspace.results.saved.is_some() {
                     workspace.results.load_page(0, true, cx);
                 } else {
-                    workspace.results.filter(&query, cx);
+                    workspace.results.rows.filter(&query);
                 }
                 cx.notify();
             }
         });
-        let selection = cx.subscribe(&table, |workspace, table, event: &TableEvent, cx| {
-            // Only Workbench has room for the inspector; elsewhere a click opens the details dialog.
-            if let TableEvent::SelectRow(row) = event
-                && let Some(index) = table.read(cx).delegate().source_index(*row)
-                && workspace.results.saved.is_some()
-            {
-                if workspace.theme != super::theme::AppTheme::Workbench {
-                    workspace.results.detail = Some(index);
-                }
-                workspace.results.load_thumbnail(index, cx);
-            }
-            if matches!(event, TableEvent::SelectRow(_) | TableEvent::ClearSelection) {
-                cx.notify();
-            }
-        });
-
-        let options =
-            |labels: Vec<&'static str>, window: &mut Window, cx: &mut Context<Workspace>| {
-                cx.new(|cx| {
-                    SelectState::new(
-                        SearchableVec::new(labels),
-                        Some(IndexPath::new(0)),
-                        window,
-                        cx,
-                    )
-                })
-            };
-        let type_filter = options(
-            std::iter::once(ALL_TYPES).chain(FILE_TYPES).collect(),
-            window,
-            cx,
-        );
-        let age_filter = options(AGE_OPTIONS.map(|(label, _)| label).to_vec(), window, cx);
-        let mut subscriptions = vec![search, selection];
-        for state in [&type_filter, &age_filter] {
-            subscriptions.push(cx.subscribe(
-                state,
-                |workspace, _, _: &SelectEvent<SearchableVec<&'static str>>, cx| {
-                    if workspace.results.saved.is_some() {
-                        workspace.results.load_page(0, false, cx);
-                    }
-                },
-            ));
-        }
-
         Self {
             input,
-            table,
+            rows: FileRows::empty(),
             saved: None,
-            type_filter,
-            age_filter,
+            columns: FileColumn::DEFAULT.to_vec(),
+            columns_open: false,
             sort: FileSort::Largest,
+            file_type: None,
+            age_days: None,
+            folder_scope: true,
+            scope_folder: None,
             exporting: false,
+            selected: None,
             detail: None,
+            list: UniformListScrollHandle::new(),
             thumbnail: None,
             thumbnail_request: None,
-            workspace: cx.entity().downgrade(),
-            _subscriptions: subscriptions,
+            _subscriptions: vec![search],
         }
     }
 
-    /// The search box, dropdowns, and Duplicates only toggle as a store query.
+    /// The search, chips, scope and sort as a store query.
     fn file_filter(
         &self,
-        scan: &scan_store::SavedScan,
+        scan: &SavedScan,
         duplicates_only: bool,
         cx: &App,
     ) -> io::Result<FileFilter> {
-        let row = |state: &Entity<Options>| {
-            state
-                .read(cx)
-                .selected_index(cx)
-                .map_or(0, |index| index.row)
-        };
-        let age_days = AGE_OPTIONS
-            .get(row(&self.age_filter))
-            .and_then(|(_, days)| *days);
+        let folder = self
+            .scoped_folder(scan)
+            .filter(|_| self.folder_scope)
+            .map(Path::to_path_buf);
         Ok(FileFilter {
             search: self.input.read(cx).value().to_string(),
-            file_type: row(&self.type_filter)
-                .checked_sub(1)
-                .and_then(|index| FILE_TYPES.get(index).copied()),
-            modified_before: age_cutoff(scan, age_days)?,
+            file_type: self.file_type,
+            modified_before: age_cutoff(scan, self.age_days)?,
             sort: self.sort,
             duplicates_only,
+            folder,
         })
     }
 
-    fn sort_label(&self) -> &'static str {
-        match self.sort {
-            FileSort::Largest => "Largest first",
-            FileSort::Smallest => "Smallest first",
-            FileSort::Newest => "Newest first",
-            FileSort::Oldest => "Oldest first",
-            FileSort::Name => "By name",
-        }
-    }
-
-    /// Shows the given table columns (Name always stays) and keeps them for later pages.
+    /// Shows the given table columns (Name always stays).
     pub(super) fn set_columns(&mut self, shown: &[FileColumn], cx: &mut Context<Workspace>) {
-        self.table.update(cx, |table, cx| {
-            table.delegate_mut().set_columns(shown);
-            table.refresh(cx);
-            cx.notify();
-        });
+        self.columns = visible_columns(shown);
+        cx.notify();
     }
 
-    pub(super) fn columns(&self, cx: &App) -> Vec<FileColumn> {
-        self.table.read(cx).delegate().columns().to_vec()
+    pub(super) fn columns(&self, _: &App) -> Vec<FileColumn> {
+        self.columns.clone()
+    }
+
+    /// The Space Map's folder when it is inside `scan` and narrower than the whole scan,
+    /// which needs no folder range.
+    fn scoped_folder(&self, scan: &SavedScan) -> Option<&Path> {
+        self.scope_folder
+            .as_deref()
+            .filter(|folder| folder.starts_with(&scan.root) && *folder != scan.root)
+    }
+
+    /// Follows the Space Map into `folder`; the table reloads when scoped to it.
+    pub(super) fn follow_folder(&mut self, folder: &Path, cx: &mut Context<Workspace>) {
+        let Some(scan) = self.saved_scan() else {
+            self.scope_folder = Some(folder.to_path_buf());
+            return;
+        };
+        let before = self.scoped_folder(scan).map(Path::to_path_buf);
+        self.scope_folder = Some(folder.to_path_buf());
+        let changed =
+            self.saved_scan().and_then(|scan| self.scoped_folder(scan)) != before.as_deref();
+        if changed && self.folder_scope {
+            self.load_page(0, false, cx);
+        }
     }
 
     pub(super) fn show_scan(&mut self, report: &ScanReport, cx: &mut Context<Workspace>) {
@@ -211,6 +183,7 @@ impl Results {
         self.saved = None;
         let query = self.input.read(cx).value();
         let rows = FileRows::from_files(
+            &report.root,
             &report.largest_files,
             LARGE_FILE_BYTES,
             report.summary.progress.logical_bytes,
@@ -222,426 +195,503 @@ impl Results {
 
     fn replace_rows(&mut self, rows: FileRows, cx: &mut Context<Workspace>) {
         self.detail = None;
-        let rows = if self.saved.is_some() {
-            let workspace = self.workspace.clone();
-            rows.with_actions(std::rc::Rc::new(move |action, index, _, cx| {
-                let _ =
-                    workspace.update(cx, |workspace, cx| workspace.file_action(action, index, cx));
-            }))
+        self.selected = None;
+        self.rows = rows;
+        if !self.rows.matches.is_empty() {
+            self.list.scroll_to_item(0, ScrollStrategy::Top);
+        }
+        cx.notify();
+    }
+
+    /// Rows for a longer list of the same files: the pick and scroll position stay.
+    fn append_rows(&mut self, rows: FileRows, cx: &mut Context<Workspace>) {
+        self.rows = rows;
+        cx.notify();
+    }
+
+    /// The saved file picked in the table and its scan, for the details panel.
+    pub(super) fn selected_file(&self) -> Option<(usize, &SavedScan, &FileRecord)> {
+        let saved = self.saved.as_ref()?;
+        let index = self.selected?;
+        Some((index, &saved.scan, saved.files.get(index)?))
+    }
+
+    /// Forgets the table's pick, so the details panel shows the Space Map's.
+    pub(super) fn clear_selection(&mut self) {
+        self.selected = None;
+    }
+
+    fn select(&mut self, index: usize, cx: &mut Context<Workspace>) {
+        self.selected = Some(index);
+        self.load_thumbnail(index, cx);
+        cx.notify();
+    }
+
+    /// The Files card: toolbar, type and age chips, the table and paging.
+    pub(super) fn files_card(&self, scope_name: Option<String>, cx: &Context<Workspace>) -> Div {
+        let query = self.input.read(cx).value();
+        let title = if query.trim().is_empty() {
+            "Files".to_string()
         } else {
-            rows
+            format!("Matches for “{}”", query.trim())
         };
-        // Saved scans sort in the store when a column header is clicked.
-        let on_sort = self.saved.is_some().then(|| {
-            let workspace = self.workspace.clone();
-            std::rc::Rc::new(move |sort, _: &mut Window, cx: &mut App| {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.results.sort = sort;
-                    workspace.results.load_page(0, false, cx);
-                });
-            }) as file_table::SortAction
-        });
-        let sort = self.sort;
-        self.table.update(cx, |table, cx| {
-            let columns = table.delegate().columns_count(cx);
-            let mut rows = rows.with_view_of(table.delegate());
-            if let Some(on_sort) = on_sort {
-                rows.set_sort(sort, on_sort);
-            }
-            *table.delegate_mut() = rows;
-            // The table caches its columns; reload them when the action column comes or goes.
-            if table.delegate().columns_count(cx) != columns {
-                table.refresh(cx);
-            }
-            table.clear_selection(cx);
-            if table.delegate().counts().0 > 0 {
-                table.scroll_to_row(0, cx);
-            }
-        });
-    }
-
-    fn filter(&self, query: &str, cx: &mut Context<Workspace>) {
-        self.table.update(cx, |table, cx| {
-            table.delegate_mut().filter(query);
-            table.clear_selection(cx);
-            if table.delegate().counts().0 > 0 {
-                table.scroll_to_row(0, cx);
-            }
-        });
-    }
-
-    /// `stacked` puts the inspector under the table, for Amber Deck's narrower panel.
-    pub(super) fn render(
-        &self,
-        report: Option<&ScanReport>,
-        stacked: bool,
-        cx: &Context<Workspace>,
-    ) -> Div {
-        let table = self.table.read(cx);
-        let rows = table.delegate();
-        let selected = table.selected_row().and_then(|row| rows.source_index(row));
-        let (matches, files) = rows.counts();
-        let muted = cx.theme().muted_foreground;
-        let (summary, scope, root, first_error, detail) = match (&self.saved, report) {
-            (Some(saved), _) => {
-                let scan = &saved.scan;
-                let scope = if saved.loading {
-                    "Loading files…".into()
-                } else if let Some(error) = &saved.error {
-                    error.clone()
-                } else if saved.files.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        "Files {}–{} · {}",
-                        saved.offset + 1,
-                        saved.offset + saved.files.len() as u64,
-                        self.sort_label()
-                    )
-                };
-                let detail = selected
-                    .and_then(|index| saved.files.get(index))
-                    .map(|file| {
-                        inspector::scanned_file(
-                            file,
-                            scan.large_file_threshold,
-                            saved.evidence.get(&file.path),
-                            scan.started_at().ok(),
-                            ("file-inspector-open", self.thumbnail_of(&file.path)),
-                            cx,
-                        )
-                    });
-                (
-                    summary_line(scan.progress, scan.cancelled, scan.large_file_count),
-                    scope,
-                    Some(scan.root.as_path()),
-                    scan.first_error.as_deref(),
-                    detail,
-                )
-            }
-            (None, Some(report)) => {
-                let summary = &report.summary;
-                let description =
-                    summary_line(summary.progress, summary.cancelled, report.large_file_count);
-                let scope = format!("{} of {} preview files · Largest first", matches, files,);
-                let detail = selected
-                    .and_then(|index| report.largest_files.get(index))
-                    .map(|file| {
-                        inspector::scanned_file(
-                            file,
-                            LARGE_FILE_BYTES,
-                            None,
-                            None,
-                            ("file-inspector-open", None),
-                            cx,
-                        )
-                    });
-                (
-                    description,
-                    scope,
-                    Some(report.root.as_path()),
-                    summary.first_error.as_deref(),
-                    detail,
-                )
-            }
-            (None, None) => (
-                "No scan yet. Choose a folder to scan, or open one from Scan History.".into(),
-                String::new(),
-                None,
-                None,
-                None,
+        let shown = self.rows.matches.len();
+        let count = match &self.saved {
+            Some(saved) if saved.offset > 0 || saved.has_next => format!(
+                "{}–{}",
+                saved.offset + 1,
+                saved.offset + saved.files.len() as u64
             ),
+            _ => shown.to_string(),
         };
-        let selected_file = self.saved.as_ref().and_then(|saved| {
-            let file = selected.and_then(|index| saved.files.get(index))?;
-            Some((saved.scan.clone(), file.path.clone()))
-        });
-        let save_error = report
-            .filter(|_| self.saved.is_none())
-            .and_then(|report| report.save_error.as_ref());
-        let show_table = self
-            .saved
-            .as_ref()
-            .is_none_or(|saved| !saved.loading && saved.error.is_none());
-        let duplicate_summary = self.saved.as_ref().map(|saved| {
-            let scan = &saved.scan;
-            let mut text = if scan.duplicates_analyzed {
-                format!(
-                    "{} · {} cached hashes reused · {} cache misses",
-                    super::scan::count(scan.duplicate_group_count, "duplicate group"),
-                    scan.hash_cache_hits,
-                    scan.hash_cache_misses
-                )
-            } else if scan.cancelled {
-                format!(
-                    "Duplicate check incomplete · {} verified groups",
-                    scan.duplicate_group_count
-                )
-            } else {
-                "Run a new scan to check for duplicates".into()
-            };
-            if scan.duplicate_error_count > 0 {
-                text.push_str(&format!(
-                    " · {} files skipped during verification",
-                    scan.duplicate_error_count
-                ));
-            }
-            text
-        });
-        let file_type_summary = self.saved.as_ref().map(|saved| match &saved.file_types {
-            None => "Loading file types…".to_string(),
-            Some(Err(error)) => error.clone(),
-            Some(Ok(totals)) => {
-                let label = if saved.scan.cancelled {
-                    "Indexed file types"
-                } else {
-                    "File types"
-                };
-                let totals = totals
-                    .iter()
-                    .map(|total| {
-                        format!(
-                            "{} {} ({})",
-                            total.file_type,
-                            total.files,
-                            format_bytes(total.logical_bytes)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                format!("{label}: {totals}")
-            }
-        });
-        let pagination = self
-            .saved
-            .as_ref()
-            .filter(|saved| saved.offset > 0 || saved.has_next)
-            .map(|saved| {
-                let previous = saved.offset.saturating_sub(u64::from(PAGE_SIZE));
-                let next = saved.offset + u64::from(PAGE_SIZE);
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .child(
                 div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("previous-files")
-                            .small()
-                            .label("Previous")
-                            .disabled(saved.offset == 0 || saved.loading)
-                            .on_click(cx.listener(move |workspace, _, _, cx| {
-                                workspace.results.load_page(previous, false, cx)
-                            })),
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(div().text_xs().text_color(color(ui::MUTED)).child(count))
+            .when_some(self.saved.as_ref(), |toolbar, saved| {
+                let root_name = saved.scan.root.file_name().map_or_else(
+                    || saved.scan.root.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                let scope = |folder: bool, label: String| {
+                    ui::segment(
+                        ("file-scope", usize::from(folder)),
+                        label,
+                        self.folder_scope == folder,
                     )
+                    .px(px(10.))
+                    .py(px(3.))
+                    .text_xs()
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        let results = &mut workspace.results;
+                        if results.folder_scope != folder {
+                            results.folder_scope = folder;
+                            results.load_page(0, false, cx);
+                        }
+                    }))
+                };
+                toolbar.child(
+                    ui::segments()
+                        .ml(px(8.))
+                        .child(scope(true, scope_name.unwrap_or_else(|| root_name.clone())))
+                        .child(scope(false, format!("All of {root_name}"))),
+                )
+            })
+            .child(div().flex_1())
+            .children(
+                self.saved
+                    .as_ref()
+                    .and_then(|saved| saved.export_status.clone())
+                    .map(|status| div().text_xs().text_color(color(ui::MUTED)).child(status)),
+            )
+            .when(self.saved.is_some(), |toolbar| {
+                toolbar
                     .child(
-                        Button::new("next-files")
-                            .small()
-                            .label("Next")
-                            .disabled(!saved.has_next || saved.loading)
-                            .on_click(cx.listener(move |workspace, _, _, cx| {
-                                workspace.results.load_page(next, false, cx)
-                            })),
+                        ui::icon_label_button(
+                            "export-csv",
+                            IconName::Download,
+                            if self.exporting {
+                                "Exporting…"
+                            } else {
+                                "Export CSV"
+                            },
+                            !self.exporting,
+                        )
+                        .on_click(
+                            cx.listener(|workspace, _, _, cx| workspace.results.export_csv(cx)),
+                        ),
                     )
+                    .child(self.columns_button(cx))
             });
 
-        // Stacked (Amber Deck): every part takes its natural height and the panel scrolls.
-        div()
+        let mut card = ui::card().flex().flex_col().min_w(px(0.)).child(toolbar);
+        if let Some(saved) = &self.saved {
+            card = card.child(self.chips(saved, cx));
+        }
+        card.child(self.table(cx)).children(self.pager(cx))
+    }
+
+    /// Selecting a chip swaps the trailing selected state, so the label reads in place.
+    fn chips(&self, saved: &SavedResults, cx: &Context<Workspace>) -> Div {
+        let mut chips = div()
             .flex()
-            .map(|page| {
-                if stacked {
-                    page.flex_col().w_full()
-                } else {
-                    page.size_full()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .px(px(14.))
+            .pb(px(12.));
+        match &saved.file_types {
+            Some(Ok(totals)) => {
+                let all: u64 = totals.iter().map(|total| total.files).sum();
+                chips = chips.child(
+                    ui::chip(
+                        "type-all",
+                        "All",
+                        Some(all.to_string()),
+                        self.file_type.is_none(),
+                    )
+                    .on_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.results.file_type = None;
+                        workspace.results.load_page(0, false, cx);
+                    })),
+                );
+                for (position, total) in totals.iter().enumerate() {
+                    let file_type = total.file_type;
+                    let on = self.file_type == Some(file_type);
+                    chips = chips.child(
+                        ui::chip(
+                            ("type", position),
+                            file_type,
+                            Some(total.files.to_string()),
+                            on,
+                        )
+                        .on_click(cx.listener(
+                            move |workspace, _, _, cx| {
+                                workspace.results.file_type = (!on).then_some(file_type);
+                                workspace.results.load_page(0, false, cx);
+                            },
+                        )),
+                    );
                 }
-            })
+            }
+            Some(Err(error)) => chips = chips.child(error_text(error.clone())),
+            None => {}
+        }
+        chips = chips.child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(color(ui::BORDER)));
+        for (position, (label, days)) in AGE_OPTIONS.into_iter().enumerate() {
+            let on = self.age_days == Some(days);
+            chips = chips.child(ui::chip(("age", position), label, None, on).on_click(
+                cx.listener(move |workspace, _, _, cx| {
+                    workspace.results.age_days = (!on).then_some(days);
+                    workspace.results.load_page(0, false, cx);
+                }),
+            ));
+        }
+        if saved.scan.duplicate_group_count > 0 {
+            let on = saved.duplicates_only;
+            chips = chips.child(
+                ui::chip("duplicates-only", "Duplicates", None, on).on_click(cx.listener(
+                    |workspace, _, _, cx| {
+                        if let Some(saved) = &mut workspace.results.saved {
+                            saved.duplicates_only = !saved.duplicates_only;
+                            workspace.results.load_page(0, false, cx);
+                        }
+                    },
+                )),
+            );
+        }
+        chips
+    }
+
+    /// The Columns button and, while open, its popover of checkboxes.
+    fn columns_button(&self, cx: &Context<Workspace>) -> Div {
+        let button = ui::icon_label_button("file-columns", IconName::Columns3, "Columns", true)
+            .on_click(cx.listener(|workspace, _, _, cx| {
+                workspace.results.columns_open = !workspace.results.columns_open;
+                cx.notify();
+            }));
+        let popover = self.columns_open.then(|| {
+            let mut menu = div()
+                .id("file-columns-menu")
+                .absolute()
+                .right_0()
+                .top(px(38.))
+                .w(px(220.))
+                .p(px(6.))
+                .flex()
+                .flex_col()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(color(ui::BORDER))
+                .bg(color(ui::WHITE))
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
+                    workspace.results.columns_open = false;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .px(px(8.))
+                        .py(px(6.))
+                        .text_xs()
+                        .text_color(color(ui::MUTED))
+                        .child("Show columns"),
+                );
+            for column in FileColumn::ALL.into_iter().skip(1) {
+                let on = self.columns.contains(&column);
+                menu = menu.child(
+                    menu_row(("file-column", column as usize))
+                        .gap(px(10.))
+                        .child(ui::checkbox(("file-column-box", column as usize), on).size(px(16.)))
+                        .child(column.label())
+                        .on_click(cx.listener(move |workspace, _, _, cx| {
+                            workspace.toggle_file_column(column, cx);
+                        })),
+                );
+            }
+            menu.child(div().h(px(1.)).my(px(4.)).bg(color(ui::BORDER)))
+                .child(
+                    menu_row("file-columns-reset")
+                        .text_color(color(ui::MUTED))
+                        .child("Reset to default")
+                        .on_click(cx.listener(|workspace, _, _, cx| {
+                            workspace.set_file_columns(&FileColumn::DEFAULT, cx);
+                        })),
+                )
+        });
+        div()
+            .relative()
+            .child(button)
+            .children(popover.map(|menu| deferred(menu).with_priority(1)))
+    }
+
+    /// The header and virtualized rows. They scroll sideways together when the columns
+    /// are wider than the card, and the rows scroll down inside a bounded height.
+    fn table(&self, cx: &Context<Workspace>) -> AnyElement {
+        let columns = self.columns.clone();
+        let width: f32 = columns.iter().map(|column| column.width()).sum::<f32>() + ACTIONS_WIDTH;
+        let sortable = self.saved.is_some();
+        let mut header = div()
+            .flex()
+            .w_full()
+            .h(px(34.))
+            .items_center()
+            .border_b_1()
+            .border_color(color(ui::BORDER))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(color(ui::MUTED));
+        for column in &columns {
+            let column = *column;
+            let next = column.next_sort(self.sort).filter(|_| sortable);
+            let label = match column.arrow(self.sort).filter(|_| sortable) {
+                Some(arrow) => format!("{} {arrow}", column.label()),
+                None => column.label().to_string(),
+            };
+            let cell = column_cell(column)
+                .id(("file-header", column as usize))
+                .child(label)
+                .when_some(next, |cell, sort| {
+                    cell.cursor_pointer()
+                        .hover(|cell| cell.text_color(color(ui::INK)))
+                        .on_click(cx.listener(move |workspace, _, _, cx| {
+                            workspace.results.sort = sort;
+                            workspace.results.load_page(0, false, cx);
+                        }))
+                });
+            header = header.child(cell);
+        }
+        header = header.child(div().w(px(ACTIONS_WIDTH)).flex_none());
+
+        let rows = self.rows.matches.len();
+        let body = if let Some(message) = self.status_line() {
+            message.into_any_element()
+        } else if rows == 0 {
+            div()
+                .p(px(28.))
+                .text_center()
+                .text_size(px(13.))
+                .text_color(color(ui::MUTED))
+                .child("No files match")
+                .into_any_element()
+        } else {
+            uniform_list(
+                "file-rows",
+                rows,
+                cx.processor(|workspace, range: Range<usize>, _, cx| {
+                    workspace.results.render_rows(range, cx)
+                }),
+            )
+            .track_scroll(&self.list)
+            .w_full()
+            .h(px(rows.min(VISIBLE_ROWS) as f32 * ROW_HEIGHT))
+            .into_any_element()
+        };
+        div()
+            .id("file-table")
+            .w_full()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .border_t_1()
+            .border_color(color(ui::BORDER))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .when(!stacked, |column| column.flex_1())
-                    .min_w(px(0.))
-                    .gap_3()
-                    .p_6()
-                    .child(div().text_xl().font_semibold().child("Scan Results"))
-                    .child(div().text_sm().text_color(muted).child(summary))
-                    .children(root.map(|root| {
-                        // Long scan roots wrap instead of being cut off.
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .line_clamp(3)
-                            .child(root.display().to_string())
-                    }))
-                    .children(first_error.map(|error| {
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(format!("First scan error: {error}"))
-                    }))
-                    .children(save_error.map(|error| {
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(format!("Could not save scan: {error}"))
-                    }))
-                    .children(
-                        duplicate_summary
-                            .into_iter()
-                            .chain(file_type_summary)
-                            .chain(
-                                self.saved
-                                    .as_ref()
-                                    .and_then(|saved| saved.export_status.clone()),
-                            )
-                            .map(|message| div().text_sm().text_color(muted).child(message)),
-                    )
+                    .w_full()
+                    .min_w(px(width))
+                    .child(header)
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// Loading or a load error in place of the rows.
+    fn status_line(&self) -> Option<Div> {
+        let saved = self.saved.as_ref()?;
+        if let Some(error) = &saved.error {
+            return Some(div().p(px(28.)).child(error_text(error.clone())));
+        }
+        // Rows already shown stay while a reload runs, so only an empty table says so.
+        (saved.loading && self.rows.matches.is_empty()).then(|| {
+            div()
+                .p(px(28.))
+                .text_center()
+                .text_size(px(13.))
+                .text_color(color(ui::MUTED))
+                .child("Loading files…")
+        })
+    }
+
+    fn render_rows(&self, range: Range<usize>, cx: &Context<Workspace>) -> Vec<AnyElement> {
+        range
+            .filter_map(|visible| self.rows.matches.get(visible).copied())
+            .map(|source| self.render_row(source, cx))
+            .collect()
+    }
+
+    fn render_row(&self, source: usize, cx: &Context<Workspace>) -> AnyElement {
+        let file = &self.rows.files[source];
+        let saved = self.saved.is_some();
+        let mut row = div()
+            .id(("file-row", source))
+            .flex()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .items_center()
+            .border_b_1()
+            .border_color(color(ui::ROW_LINE))
+            .text_size(px(13.))
+            .map(|row| {
+                if self.selected == Some(source) {
+                    row.bg(color(ui::SELECTED))
+                } else {
+                    row.hover(|row| row.bg(color(ui::SUBTLE)))
+                }
+            });
+        if saved {
+            // One click shows the file in the details panel; a double click opens the dialog
+            // with its full evidence.
+            row = row.cursor_pointer().on_click(cx.listener(
+                move |workspace, event: &ClickEvent, _, cx| {
+                    if event.click_count() >= 2 {
+                        workspace.file_action(RowAction::Inspect, source, cx);
+                    } else {
+                        workspace.results.select(source, cx);
+                    }
+                },
+            ));
+        }
+        for column in &self.columns {
+            let cell = column_cell(*column);
+            row = row.child(match column {
+                FileColumn::Name => cell
+                    .gap(px(10.))
+                    .child(img(file.icon).size(px(16.)).flex_none())
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div().flex_1().min_w(px(180.)).child(
-                                    Input::new(&self.input)
-                                        .small()
-                                        .cleanable(true)
-                                        .aria_label("Search file paths"),
-                                ),
-                            )
-                            .children(self.saved.as_ref().map(|_| {
-                                Button::new("export-csv")
-                                    .small()
-                                    .label(if self.exporting {
-                                        "Export in progress…"
-                                    } else {
-                                        "Export CSV"
-                                    })
-                                    .disabled(self.exporting)
-                                    .on_click(cx.listener(|workspace, _, _, cx| {
-                                        workspace.results.export_csv(cx)
-                                    }))
-                            }))
-                            .children(
-                                self.saved
-                                    .as_ref()
-                                    .filter(|saved| saved.scan.duplicate_group_count > 0)
-                                    .map(|saved| {
-                                        Button::new("duplicates-only")
-                                            .small()
-                                            .label("Duplicates only")
-                                            .selected(saved.duplicates_only)
-                                            .on_click(cx.listener(|workspace, _, _, cx| {
-                                                if let Some(saved) = &mut workspace.results.saved {
-                                                    saved.duplicates_only = !saved.duplicates_only;
-                                                    workspace.results.load_page(0, false, cx);
-                                                }
-                                            }))
-                                    }),
-                            )
-                            .children(self.saved.as_ref().map(|_| {
-                                Button::new("trash-file")
-                                    .small()
-                                    .icon(Icon::new(IconName::Trash))
-                                    .label("Move to Trash")
-                                    .tooltip(
-                                        "Move the selected file to Trash, after a confirmation",
-                                    )
-                                    .disabled(selected_file.is_none())
-                                    .on_click(cx.listener(move |workspace, _, _, cx| {
-                                        if let Some((scan, path)) = selected_file.clone() {
-                                            workspace.ask_trash(scan, path, cx);
-                                        }
-                                    }))
-                            })),
-                    )
-                    .children(self.saved.as_ref().map(|_| {
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .child(
-                                div().w(px(190.)).child(
-                                    Select::new(&self.type_filter)
-                                        .small()
-                                        .accessibility_label("File type"),
-                                ),
-                            )
-                            .child(
-                                div().w(px(170.)).child(
-                                    Select::new(&self.age_filter)
-                                        .small()
-                                        .accessibility_label("Last modified"),
-                                ),
-                            )
-                            .child(self.columns_menu(cx))
-                    }))
-                    .children(
-                        (!scope.is_empty()).then(|| div().text_sm().text_color(muted).child(scope)),
-                    )
-                    .children(show_table.then(|| {
-                        // Fills the page when there is room; in a narrow or scrolling panel it
-                        // keeps about eight rows and the panel scrolls instead.
-                        div()
-                            .flex()
                             .flex_col()
-                            .map(|table| {
-                                if stacked {
-                                    // About 14 rows; the table scrolls inside on both axes.
-                                    table.h(px(560.))
-                                } else {
-                                    table.flex_1().min_h(px(320.))
-                                }
-                            })
+                            .min_w(px(0.))
                             .child(
-                                DataTable::new(&self.table)
-                                    .small()
-                                    .accessibility_label("Scan files"),
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(file.name.clone()),
                             )
-                    }))
-                    .children(pagination),
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .text_color(color(ui::MUTED))
+                                    .child(file.folder.clone()),
+                            ),
+                    ),
+                FileColumn::Share => cell
+                    .gap(px(8.))
+                    .child(ui::rainbow_meter(file.share, 6.))
+                    .child(
+                        div()
+                            .w(px(44.))
+                            .flex_none()
+                            .text_right()
+                            .text_xs()
+                            .text_color(color(ui::MUTED))
+                            .child(share_label(file.share)),
+                    ),
+                FileColumn::Size => cell.whitespace_nowrap().child(file.size.clone()),
+                _ => cell
+                    .text_color(color(ui::MUTED))
+                    .child(div().truncate().child(self.rows.cell_text(source, *column))),
+            });
+        }
+        let trash = saved.then(|| {
+            ui::with_tooltip(
+                ui::row_icon_button(("file-row-trash", source), IconName::Trash),
+                "Move to Trash…",
             )
-            // Stacked, the details dialog takes the inspector's place.
-            .when(!stacked, |page| page.child(inspector::render(detail, cx)))
+            .on_click(cx.listener(move |workspace, _, _, cx| {
+                // Keep the click from also picking the row underneath.
+                cx.stop_propagation();
+                workspace.file_action(RowAction::Trash, source, cx);
+            }))
+        });
+        row.child(
+            div()
+                .w(px(ACTIONS_WIDTH))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .children(trash),
+        )
+        .into_any_element()
     }
 
-    /// A Columns button whose menu shows or hides each table column; Name always stays.
-    fn columns_menu(&self, cx: &Context<Workspace>) -> impl IntoElement {
-        let workspace = cx.entity().downgrade();
-        let shown = self.columns(cx);
-        Button::new("file-columns")
-            .small()
-            .icon(Icon::new(IconName::Columns3))
-            .label("Columns")
-            .dropdown_menu(move |mut menu, _, _| {
-                for column in FileColumn::ALL.into_iter().skip(1) {
-                    let workspace = workspace.clone();
-                    let on = shown.contains(&column);
-                    menu = menu.item(PopupMenuItem::new(column.label()).checked(on).on_click(
-                        move |_, _, cx| {
-                            let _ = workspace.update(cx, |workspace, cx| {
-                                workspace.toggle_file_column(column, cx);
-                            });
-                        },
-                    ));
-                }
-                let workspace = workspace.clone();
-                menu.separator()
-                    .item(
-                        PopupMenuItem::new("Reset to default").on_click(move |_, _, cx| {
-                            let _ = workspace.update(cx, |workspace, cx| {
-                                workspace.set_file_columns(&FileColumn::DEFAULT, cx);
-                            });
-                        }),
-                    )
-            })
+    /// Load more under the table when the matches run past what is shown. The next page is
+    /// appended, so the table and the page stay where they are.
+    fn pager(&self, cx: &Context<Workspace>) -> Option<Div> {
+        let saved = self.saved.as_ref().filter(|saved| saved.has_next)?;
+        let label = if saved.loading {
+            "Loading…".to_string()
+        } else {
+            format!("Show {PAGE_SIZE} more")
+        };
+        let button = ui::button("more-files", label, Variant::Ghost, !saved.loading, true);
+        let button = if saved.loading {
+            button
+        } else {
+            button.on_click(cx.listener(|workspace, _, _, cx| workspace.results.load_more(cx)))
+        };
+        Some(
+            div()
+                .flex()
+                .justify_center()
+                .px(px(14.))
+                .py(px(10.))
+                .border_t_1()
+                .border_color(color(ui::BORDER))
+                .child(button),
+        )
     }
 
     /// The saved file at `index` and its scan, for Move to Trash.
-    fn saved_file(&self, index: usize) -> Option<(scan_store::SavedScan, std::path::PathBuf)> {
+    fn saved_file(&self, index: usize) -> Option<(SavedScan, PathBuf)> {
         let saved = self.saved.as_ref()?;
         Some((saved.scan.clone(), saved.files.get(index)?.path.clone()))
     }
 
-    fn thumbnail_of(&self, path: &std::path::Path) -> Option<Arc<Image>> {
+    pub(super) fn thumbnail_of(&self, path: &Path) -> Option<Arc<Image>> {
         self.thumbnail
             .as_ref()
             .filter(|(shown, _)| shown == path)
@@ -685,61 +735,63 @@ impl Results {
         }));
     }
 
-    /// The details dialog for the file picked in the table, or nothing.
+    /// The details dialog for a file double-clicked in the table, or nothing.
     pub(super) fn detail_modal(&self, cx: &Context<Workspace>) -> Option<AnyElement> {
         let index = self.detail?;
         let saved = self.saved.as_ref()?;
         let file = saved.files.get(index)?;
-        let close = Button::new("file-detail-close")
-            .outline()
-            .label("Close")
-            .on_click(cx.listener(|workspace, _, _, cx| {
+        let footer = div()
+            .flex()
+            .gap(px(8.))
+            .child(
+                ui::button("file-detail-done", "Close", Variant::Ghost, true, true).on_click(
+                    cx.listener(|workspace, _, _, cx| {
+                        workspace.results.detail = None;
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                ui::button(
+                    "file-detail-trash",
+                    "Move to Trash…",
+                    Variant::Primary,
+                    true,
+                    true,
+                )
+                .on_click(cx.listener(move |workspace, _, _, cx| {
+                    workspace.file_action(RowAction::Trash, index, cx)
+                })),
+            );
+        let close =
+            ui::close_button("file-detail-close").on_click(cx.listener(|workspace, _, _, cx| {
                 workspace.results.detail = None;
                 cx.notify();
             }));
-        let trash = Button::new("file-detail-trash")
-            .danger()
-            .icon(Icon::new(IconName::Trash))
-            .label("Move to Trash")
-            .on_click(cx.listener(move |workspace, _, _, cx| {
-                workspace.file_action(RowAction::Trash, index, cx)
-            }));
-        Some(super::trash::modal(
+        Some(ui::modal(
             "file-detail",
-            IconName::Info,
             "File details",
-            div()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(inspector::scanned_file(
-                    file,
-                    saved.scan.large_file_threshold,
-                    saved.evidence.get(&file.path),
-                    saved.scan.started_at().ok(),
-                    ("file-detail-open", self.thumbnail_of(&file.path)),
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap_2()
-                        .child(close)
-                        .child(trash),
-                ),
-            cx,
+            480.,
+            inspector::scanned_file(
+                file,
+                saved.scan.large_file_threshold,
+                saved.evidence.get(&file.path),
+                saved.scan.started_at().ok(),
+                ("file-detail-open", self.thumbnail_of(&file.path)),
+            ),
+            Some(footer.into_any_element()),
+            close,
         ))
     }
 }
 
 impl Workspace {
-    /// A Files row button: show the file's details, or start Move to Trash.
+    /// A Files row action: show the file's details dialog, or start Move to Trash.
     pub(super) fn file_action(&mut self, action: RowAction, index: usize, cx: &mut Context<Self>) {
         match action {
             RowAction::Inspect => {
                 self.results.detail = Some(index);
+                self.results.selected = Some(index);
                 self.results.load_thumbnail(index, cx);
             }
             RowAction::Trash => {
@@ -753,7 +805,46 @@ impl Workspace {
     }
 }
 
-fn age_cutoff(scan: &scan_store::SavedScan, days: Option<u64>) -> io::Result<Option<SystemTime>> {
+/// A table cell at its column's width; Name also takes the spare room.
+fn column_cell(column: FileColumn) -> Div {
+    let cell = div()
+        .flex()
+        .items_center()
+        .min_w(px(0.))
+        .px(px(CELL_PADDING));
+    let cell = match column {
+        FileColumn::Name => cell.flex_1().min_w(px(column.width())),
+        _ => cell.w(px(column.width())).flex_none(),
+    };
+    if column == FileColumn::Size {
+        cell.justify_end()
+    } else {
+        cell
+    }
+}
+
+fn menu_row(id: impl Into<gpui_kit::ElementId>) -> gpui_kit::Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .px(px(8.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .text_size(px(13.))
+        .cursor_pointer()
+        .hover(|row| row.bg(color(ui::SUBTLE)))
+}
+
+/// A short error line in the design's red.
+pub(super) fn error_text(text: impl Into<gpui_kit::SharedString>) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(color(0xb42318))
+        .child(text.into())
+}
+
+fn age_cutoff(scan: &SavedScan, days: Option<u64>) -> io::Result<Option<SystemTime>> {
     let Some(days) = days else { return Ok(None) };
     let seconds = days.checked_mul(24 * 60 * 60).ok_or_else(|| {
         io::Error::new(
@@ -772,7 +863,12 @@ fn age_cutoff(scan: &scan_store::SavedScan, days: Option<u64>) -> io::Result<Opt
         })
 }
 
-fn summary_line(progress: ScanProgress, cancelled: bool, large_file_count: u64) -> String {
+/// The scan's counts, for the capacity header's ⓘ.
+pub(super) fn summary_line(
+    progress: ScanProgress,
+    cancelled: bool,
+    large_file_count: u64,
+) -> String {
     let status = if cancelled { "Cancelled scan · " } else { "" };
     format!(
         "{status}{} files · {} logical size · {} large · {} skipped · {} errors",

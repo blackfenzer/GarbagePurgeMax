@@ -1,14 +1,13 @@
 //! Terms of use, shown over either layout on first open until accepted. Accepting saves
 //! `TERMS_VERSION` in the preferences file; raise it when the terms change to ask again.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _,
-    button::{Button, ButtonVariants as _},
+use gpui_kit::{
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use gpui_kit::{AnyElement, Context, ParentElement as _, Styled as _, div};
 
-use super::{Workspace, trash};
+use super::Workspace;
+use super::ui::{self, Variant, color};
 
 pub(super) const TERMS_VERSION: u32 = 1;
 
@@ -46,45 +45,54 @@ impl Workspace {
         if self.preferences.terms_accepted >= TERMS_VERSION {
             return None;
         }
-        let muted = cx.theme().muted_foreground;
-        let mut body = div().flex().flex_col().gap_3().text_sm().child(
-            div()
-                .text_color(muted)
-                .child("Please read and accept these terms to use Storage Clinic."),
-        );
-        for (heading, text) in TERMS {
-            body = body.child(
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .text_size(px(13.))
+            .child(
                 div()
+                    .text_color(color(ui::MUTED))
+                    .child("Please read and accept these terms to use Storage Clinic."),
+            )
+            .children(TERMS.iter().map(|(heading, text)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
                     .child(
                         div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(heading),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(color(ui::INK))
+                            .child(*heading),
                     )
-                    .child(div().text_color(muted).child(text)),
-            );
-        }
-        let actions = div()
+                    .child(div().text_color(color(ui::TEXT)).child(*text))
+            }));
+        let footer = div()
             .flex()
-            .justify_end()
-            .gap_2()
+            .gap(px(8.))
             .child(
-                Button::new("terms-decline")
-                    .outline()
-                    .label("Decline and quit")
-                    .on_click(|_, _, cx| cx.quit()),
+                ui::button(
+                    "terms-decline",
+                    "Decline and quit",
+                    Variant::Ghost,
+                    true,
+                    true,
+                )
+                .on_click(|_, _, cx| cx.quit()),
             )
             .child(
-                Button::new("terms-accept")
-                    .primary()
-                    .label("I agree")
+                ui::button("terms-accept", "I agree", Variant::Primary, true, true)
                     .on_click(cx.listener(|workspace, _, _, cx| workspace.accept_terms(cx))),
             );
-        Some(trash::modal(
+        // The terms have no close button: they are accepted or the app quits.
+        Some(ui::modal(
             "terms",
-            IconName::Info,
             "Terms of use",
-            div().flex().flex_col().gap_4().child(body).child(actions),
-            cx,
+            520.,
+            body,
+            Some(footer.into_any_element()),
+            div().id("terms-no-close"),
         ))
     }
 

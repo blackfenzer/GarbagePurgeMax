@@ -1,37 +1,32 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::rc::Rc;
+//! The Files table's rows and columns: display text prepared once per page, so drawing a
+//! row is only layout. The table itself is drawn in `results.rs`.
 
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    table::{Column, ColumnSort, TableDelegate, TableState},
-};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, img,
-    linear_color_stop, linear_gradient, px, relative, rgb,
-};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use gpui_kit::SharedString;
 use scan_engine::FileRecord;
 use scan_store::{DuplicateEvidence, FileSort};
 
 use super::super::review::date;
 use super::super::scan::format_bytes;
 
-struct FileRow {
-    name: SharedString,
+pub(super) struct FileRow {
+    pub name: SharedString,
     /// The file-type icon's asset path.
-    icon: &'static str,
+    pub icon: &'static str,
+    /// The folder holding the file from the scan root's name down, shown under its name.
+    pub folder: SharedString,
+    /// The full path of the folder holding the file.
+    pub location: SharedString,
     search_path: String,
-    finding: &'static str,
-    size: SharedString,
+    pub finding: &'static str,
+    pub size: SharedString,
     /// The file's logical size as a fraction of everything the scan indexed.
-    share: f32,
-    kind: &'static str,
-    modified: SharedString,
-    created: SharedString,
-    location: SharedString,
+    pub share: f32,
+    pub kind: &'static str,
+    pub modified: SharedString,
+    pub created: SharedString,
 }
 
 /// A column the user can show or hide from the Columns menu. Name is always shown.
@@ -80,81 +75,72 @@ impl FileColumn {
         }
     }
 
-    /// The column's saved name in preferences.
-    pub(in crate::workspace) fn key(self) -> &'static str {
+    /// The column's width in pixels; Name also takes any spare room.
+    pub(super) fn width(self) -> f32 {
         match self {
-            Self::Name => "name",
-            Self::Size => "size",
-            Self::Share => "share",
-            Self::Kind => "kind",
-            Self::Modified => "modified",
-            Self::Created => "created",
-            Self::Location => "location",
-            Self::Finding => "finding",
+            Self::Name => 280.,
+            Self::Size => 96.,
+            Self::Share => 170.,
+            Self::Kind => 130.,
+            Self::Modified | Self::Created | Self::Finding => 112.,
+            Self::Location => 280.,
         }
     }
 
-    /// The store order a header click asks for, given the table's new sort state. The table
-    /// cycles Default → Descending → Ascending; Default is the app's Largest first.
-    fn store_sort(self, sort: ColumnSort) -> Option<FileSort> {
-        Some(match (self, sort) {
-            (Self::Name | Self::Size | Self::Modified, ColumnSort::Default) => FileSort::Largest,
+    /// The store order a header click asks for, given the current one: the first click
+    /// sorts the column its natural way, the next flips it. `None` for unsortable columns.
+    pub(super) fn next_sort(self, current: FileSort) -> Option<FileSort> {
+        Some(match (self, current) {
+            (Self::Name, FileSort::Name) | (Self::Size, FileSort::Smallest) => FileSort::Largest,
             (Self::Name, _) => FileSort::Name,
-            (Self::Size, ColumnSort::Descending) => FileSort::Largest,
-            (Self::Size, ColumnSort::Ascending) => FileSort::Smallest,
-            (Self::Modified, ColumnSort::Descending) => FileSort::Newest,
-            (Self::Modified, ColumnSort::Ascending) => FileSort::Oldest,
+            (Self::Size, FileSort::Largest) => FileSort::Smallest,
+            (Self::Size, _) => FileSort::Largest,
+            (Self::Modified, FileSort::Newest) => FileSort::Oldest,
+            (Self::Modified, _) => FileSort::Newest,
             _ => return None,
         })
     }
 
-    /// The header arrow for the current store order, so it survives a column refresh.
-    fn header_sort(self, current: FileSort) -> ColumnSort {
+    /// The header arrow for the current store order.
+    pub(super) fn arrow(self, current: FileSort) -> Option<&'static str> {
         match (self, current) {
-            (Self::Name, FileSort::Name) | (Self::Size, FileSort::Smallest) => {
-                ColumnSort::Ascending
-            }
-            (Self::Modified, FileSort::Newest) => ColumnSort::Descending,
-            (Self::Modified, FileSort::Oldest) => ColumnSort::Ascending,
-            _ => ColumnSort::Default,
+            (Self::Name, FileSort::Name)
+            | (Self::Size, FileSort::Smallest)
+            | (Self::Modified, FileSort::Oldest) => Some("↑"),
+            (Self::Size, FileSort::Largest) | (Self::Modified, FileSort::Newest) => Some("↓"),
+            _ => None,
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::workspace) enum RowAction {
+    /// Opens the file details dialog.
     Inspect,
     Trash,
 }
 
-/// Runs a row button's action for the file at a source index.
-pub(super) type RowActions = Rc<dyn Fn(RowAction, usize, &mut Window, &mut App)>;
-/// Asks the store for a new order after a header click.
-pub(super) type SortAction = Rc<dyn Fn(FileSort, &mut Window, &mut App)>;
-
 pub(super) struct FileRows {
-    files: Vec<FileRow>,
-    matches: Vec<usize>,
-    /// Saved scans get Details and Move to Trash buttons in a last column.
-    actions: Option<RowActions>,
-    /// The visible columns, in `FileColumn::ALL` order.
-    columns: Vec<FileColumn>,
-    /// The store order the rows arrived in; headers sort through `on_sort` when set.
-    sort: FileSort,
-    on_sort: Option<SortAction>,
+    pub files: Vec<FileRow>,
+    /// Positions in `files` that match the live preview's search, in order.
+    pub matches: Vec<usize>,
 }
 
 impl FileRows {
     pub(super) fn from_files(
+        root: &Path,
         records: &[FileRecord],
         large_file_threshold: u64,
         total_bytes: u64,
         query: &str,
         evidence: Option<&HashMap<PathBuf, DuplicateEvidence>>,
     ) -> Self {
+        // "you/Movies" rather than the whole path: the scan root's parent is common to all.
+        let above_root = root.parent().unwrap_or(root);
         let files = records
             .iter()
             .map(|file| {
+                let parent = file.path.parent().unwrap_or(Path::new(""));
                 let name = file.path.file_name().unwrap_or(file.path.as_os_str());
                 let finding = if evidence.is_some_and(|evidence| evidence.contains_key(&file.path))
                 {
@@ -178,65 +164,29 @@ impl FileRows {
                     kind: scan_engine::file_type(&file.path),
                     modified: date(file.modified).into(),
                     created: date(file.created).into(),
-                    location: file
-                        .path
-                        .parent()
-                        .map(|parent| parent.display().to_string())
-                        .unwrap_or_default()
+                    folder: parent
+                        .strip_prefix(above_root)
+                        .unwrap_or(parent)
+                        .display()
+                        .to_string()
                         .into(),
+                    location: parent.display().to_string().into(),
                 }
             })
             .collect();
         let mut rows = Self {
             files,
             matches: Vec::new(),
-            actions: None,
-            columns: FileColumn::DEFAULT.to_vec(),
-            sort: FileSort::Largest,
-            on_sort: None,
         };
         rows.filter(query);
         rows
     }
 
-    pub(super) fn with_actions(mut self, actions: RowActions) -> Self {
-        self.actions = Some(actions);
-        self
+    pub(super) fn empty() -> Self {
+        Self::from_files(Path::new(""), &[], 0, 0, "", None)
     }
 
-    /// Keeps the previous rows' columns and header sorting, for a new page of the same table.
-    pub(super) fn with_view_of(mut self, previous: &Self) -> Self {
-        self.columns = previous.columns.clone();
-        self.sort = previous.sort;
-        self.on_sort = previous.on_sort.clone();
-        self
-    }
-
-    pub(super) fn set_sort(&mut self, sort: FileSort, on_sort: SortAction) {
-        self.sort = sort;
-        self.on_sort = Some(on_sort);
-    }
-
-    pub(super) fn columns(&self) -> &[FileColumn] {
-        &self.columns
-    }
-
-    /// Shows the given columns in `FileColumn::ALL` order; Name is always kept.
-    pub(super) fn set_columns(&mut self, shown: &[FileColumn]) {
-        self.columns = FileColumn::ALL
-            .into_iter()
-            .filter(|column| *column == FileColumn::Name || shown.contains(column))
-            .collect();
-    }
-
-    pub(super) fn counts(&self) -> (usize, usize) {
-        (self.matches.len(), self.files.len())
-    }
-
-    pub(super) fn source_index(&self, visible_row: usize) -> Option<usize> {
-        self.matches.get(visible_row).copied()
-    }
-
+    /// Keeps the rows whose path contains `query`, case-insensitively.
     pub(super) fn filter(&mut self, query: &str) {
         let query = query.to_ascii_lowercase();
         self.matches.clear();
@@ -248,8 +198,9 @@ impl FileRows {
         );
     }
 
-    fn cell_text(&self, row: usize, column: FileColumn) -> SharedString {
-        let file = &self.files[self.matches[row]];
+    /// The text a plain cell shows; Name and Share draw more than text.
+    pub(super) fn cell_text(&self, source: usize, column: FileColumn) -> SharedString {
+        let file = &self.files[source];
         match column {
             FileColumn::Name => file.name.clone(),
             FileColumn::Size => file.size.clone(),
@@ -263,174 +214,15 @@ impl FileRows {
     }
 }
 
-impl TableDelegate for FileRows {
-    fn columns_count(&self, _: &App) -> usize {
-        self.columns.len() + usize::from(self.actions.is_some())
-    }
-
-    fn rows_count(&self, _: &App) -> usize {
-        self.matches.len()
-    }
-
-    fn column(&self, column: usize, _: &App) -> Column {
-        let Some(&kind) = self.columns.get(column) else {
-            return Column::new("actions", "").width(px(76.)).resizable(false);
-        };
-        let header = Column::new(kind.key(), kind.label());
-        let header = match kind {
-            FileColumn::Name => header.width(px(260.)),
-            FileColumn::Size => header.width(px(92.)).text_right(),
-            FileColumn::Share | FileColumn::Kind => header.width(px(150.)),
-            FileColumn::Modified | FileColumn::Created | FileColumn::Finding => {
-                header.width(px(120.))
-            }
-            FileColumn::Location => header.width(px(320.)),
-        };
-        // Only saved scans re-sort in the store; the live preview is already largest first.
-        if self.on_sort.is_some() && kind.store_sort(ColumnSort::Descending).is_some() {
-            header.sort(kind.header_sort(self.sort))
-        } else {
-            header
-        }
-    }
-
-    fn perform_sort(
-        &mut self,
-        column: usize,
-        sort: ColumnSort,
-        window: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) {
-        let (Some(kind), Some(on_sort)) = (self.columns.get(column), self.on_sort.clone()) else {
-            return;
-        };
-        if let Some(order) = kind.store_sort(sort) {
-            self.sort = order;
-            on_sort(order, window, cx);
-        }
-    }
-
-    fn render_td(
-        &mut self,
-        row: usize,
-        column: usize,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let Some(&kind) = self.columns.get(column) else {
-            let (Some(actions), Some(&source)) = (&self.actions, self.matches.get(row)) else {
-                return div().into_any_element();
-            };
-            let button = |action: RowAction, icon: IconName, tooltip: &'static str| {
-                let actions = Rc::clone(actions);
-                Button::new((
-                    if action == RowAction::Trash {
-                        "file-row-trash"
-                    } else {
-                        "file-row-inspect"
-                    },
-                    row,
-                ))
-                .ghost()
-                .xsmall()
-                .icon(Icon::new(icon))
-                .tooltip(tooltip)
-                .on_click(move |_, window, cx| {
-                    // Keep the click from also selecting the row underneath.
-                    cx.stop_propagation();
-                    actions(action, source, window, cx);
-                })
-            };
-            return div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(button(RowAction::Inspect, IconName::Info, "Details"))
-                .child(button(RowAction::Trash, IconName::Trash, "Move to Trash"))
-                .into_any_element();
-        };
-        let theme = cx.theme();
-        if kind == FileColumn::Share {
-            let share = self.files[self.matches[row]].share;
-            return div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .w_full()
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(theme.muted)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                // Small files still show a sliver, so the bar reads as a bar.
-                                .w(relative(share.clamp(0.02, 1.0)))
-                                .bg(linear_gradient(
-                                    90.,
-                                    linear_color_stop(rgb(0x6e8bff), 0.),
-                                    linear_color_stop(rgb(0xff6fb5), 1.),
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(44.))
-                        .text_right()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(share_label(share)),
-                )
-                .into_any_element();
-        }
-        let icon = (kind == FileColumn::Name)
-            .then(|| self.matches.get(row).map(|&index| self.files[index].icon))
-            .flatten();
-        let muted = !matches!(kind, FileColumn::Name | FileColumn::Size);
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .min_w(px(0.0))
-            .when(muted, |cell| cell.text_color(theme.muted_foreground))
-            .children(icon.map(|icon| img(icon).size(px(16.0)).flex_none()))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .text_ellipsis()
-                    .child(self.cell_text(row, kind)),
-            )
-            .into_any_element()
-    }
-
-    fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
-        let kind = self.columns.get(column)?;
-        Some(self.cell_text(row, *kind))
-    }
-
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<TableState<Self>>,
-    ) -> impl IntoElement {
-        let message = if self.files.is_empty() {
-            "No files found"
-        } else {
-            "No matching files"
-        };
-        div()
-            .p_4()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(message)
-    }
+/// Shows the given columns in `FileColumn::ALL` order; Name is always kept.
+pub(super) fn visible_columns(shown: &[FileColumn]) -> Vec<FileColumn> {
+    FileColumn::ALL
+        .into_iter()
+        .filter(|column| *column == FileColumn::Name || shown.contains(column))
+        .collect()
 }
 
-fn share_label(share: f32) -> String {
+pub(super) fn share_label(share: f32) -> String {
     let percent = share * 100.0;
     if percent > 0.0 && percent < 0.1 {
         "<0.1%".into()
@@ -441,10 +233,10 @@ fn share_label(share: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{FileColumn, FileRows};
-    use gpui_kit::component::table::ColumnSort;
+    use super::{FileColumn, FileRows, visible_columns};
     use scan_engine::FileRecord;
     use scan_store::FileSort;
+    use std::path::Path;
 
     #[test]
     fn search_preserves_source_indices_and_matches_folders_case_insensitively() {
@@ -462,14 +254,18 @@ mod tests {
             read_only: false,
         })
         .collect();
-        let mut rows = FileRows::from_files(&files, u64::MAX, 3, "", None);
+        let mut rows = FileRows::from_files(Path::new("/Example"), &files, u64::MAX, 3, "", None);
         rows.filter("DOWNLOADS");
         assert_eq!(rows.matches, [2]);
         assert_eq!(
-            rows.cell_text(0, FileColumn::Name).as_ref(),
+            rows.cell_text(2, FileColumn::Name).as_ref(),
             "coast-export-copy.png"
         );
-        assert_eq!(rows.cell_text(0, FileColumn::Share).as_ref(), "33.3%");
+        assert_eq!(rows.cell_text(2, FileColumn::Share).as_ref(), "33.3%");
+        assert_eq!(
+            rows.files[2].folder.as_ref(),
+            Path::new("Example/Downloads").to_str().unwrap()
+        );
         rows.filter("COAST");
         assert_eq!(rows.matches, [1, 2]);
         rows.filter("%");
@@ -479,25 +275,26 @@ mod tests {
     }
 
     #[test]
-    fn columns_keep_name_and_header_clicks_map_to_store_orders() {
-        let mut rows = FileRows::from_files(&[], 0, 0, "", None);
-        rows.set_columns(&[FileColumn::Created, FileColumn::Size]);
+    fn columns_keep_name_and_header_clicks_flip_store_orders() {
         assert_eq!(
-            rows.columns(),
+            visible_columns(&[FileColumn::Created, FileColumn::Size]),
             [FileColumn::Name, FileColumn::Size, FileColumn::Created]
         );
+        let size = FileColumn::Size;
+        assert_eq!(size.next_sort(FileSort::Name), Some(FileSort::Largest));
+        assert_eq!(size.next_sort(FileSort::Largest), Some(FileSort::Smallest));
+        assert_eq!(size.arrow(FileSort::Smallest), Some("↑"));
+        let modified = FileColumn::Modified;
         assert_eq!(
-            FileColumn::Modified.store_sort(ColumnSort::Ascending),
-            Some(FileSort::Oldest)
+            modified.next_sort(FileSort::Largest),
+            Some(FileSort::Newest)
         );
+        assert_eq!(modified.next_sort(FileSort::Newest), Some(FileSort::Oldest));
         assert_eq!(
-            FileColumn::Size.store_sort(ColumnSort::Default),
+            FileColumn::Name.next_sort(FileSort::Name),
             Some(FileSort::Largest)
         );
-        assert_eq!(FileColumn::Created.store_sort(ColumnSort::Ascending), None);
-        assert_eq!(
-            FileColumn::Size.header_sort(FileSort::Smallest),
-            ColumnSort::Ascending
-        );
+        assert_eq!(FileColumn::Created.next_sort(FileSort::Largest), None);
+        assert_eq!(FileColumn::Kind.arrow(FileSort::Largest), None);
     }
 }

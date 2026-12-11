@@ -6,3 +6,4 @@ WHERE scan_id = :scan_id
   AND (:file_type = '' OR file_type(display_path) = :file_type)
   AND (:modified_before IS NULL OR modified_unix_seconds < :modified_before
        OR (modified_unix_seconds = :modified_before AND modified_subsec_nanos < :modified_before_nanos))
+  AND (:folder_start IS NULL OR (path_key >= :folder_start AND path_key < :folder_end))

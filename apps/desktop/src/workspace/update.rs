@@ -4,11 +4,12 @@
 
 use std::process::Command;
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, Size};
-use gpui_kit::{AppContext as _, Context, Task};
+use gpui_kit::{
+    AnyElement, AppContext as _, Context, IntoElement, StatefulInteractiveElement as _, Task,
+};
 
 use super::Workspace;
+use super::ui::{self, Variant};
 
 const RELEASES: &str = "https://github.com/blackfenzer/GarbagePurgeMax/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -30,31 +31,38 @@ pub(super) struct UpdateCheck {
 }
 
 impl UpdateCheck {
-    /// The button for the Workbench sidebar and the Amber Deck top bar. A click checks
-    /// (again), or opens the release page once a newer version is found.
-    pub(super) fn button(&self, cx: &Context<Workspace>) -> Button {
-        let button = Button::new("check-for-updates").with_size(Size::Small);
-        match &self.state {
-            State::Idle => button.ghost().label("Check for updates"),
-            State::Checking => button.ghost().label("Checking…").disabled(true),
-            State::UpToDate => button
-                .ghost()
-                .label(format!("Up to date · {CURRENT}"))
-                .tooltip("Click to check again"),
-            State::Failed(error) => button
-                .ghost()
-                .label("Update check failed")
-                .tooltip(format!("{error}\nClick to try again")),
+    /// The Settings dialog's update control. A click checks (again), or opens the release
+    /// page once a newer version is found.
+    pub(super) fn view(&self, cx: &Context<Workspace>) -> AnyElement {
+        let (label, enabled) = match &self.state {
+            State::Idle => ("Check for updates".to_string(), true),
+            State::Checking => ("Checking…".to_string(), false),
+            State::UpToDate => ("Up to date ✓".to_string(), true),
+            State::Failed(_) => ("Check failed · retry".to_string(), true),
             State::Available(version) => {
                 let url = format!("{RELEASES}/tag/v{version}");
-                return button
-                    .primary()
-                    .label(format!("Get {version}"))
-                    .tooltip(format!("You have {CURRENT}. Opens the download page."))
-                    .on_click(move |_, _, cx| cx.open_url(&url));
+                return ui::button(
+                    "get-update",
+                    format!("Get {version}"),
+                    Variant::Primary,
+                    true,
+                    true,
+                )
+                .on_click(move |_, _, cx| cx.open_url(&url))
+                .into_any_element();
             }
-        }
-        .on_click(cx.listener(|workspace, _, _, cx| workspace.update.check(cx)))
+        };
+        let button = ui::rainbow_button("check-for-updates", label, enabled, true);
+        let button = match &self.state {
+            State::Failed(error) => ui::with_tooltip(button, error.clone()),
+            _ => button,
+        };
+        let button = if enabled {
+            button.on_click(cx.listener(|workspace, _, _, cx| workspace.update.check(cx)))
+        } else {
+            button
+        };
+        ui::rainbow_ring(ui::CONTROL_RADIUS, button).into_any_element()
     }
 
     fn check(&mut self, cx: &mut Context<Workspace>) {

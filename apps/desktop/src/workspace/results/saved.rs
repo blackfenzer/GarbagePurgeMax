@@ -72,24 +72,39 @@ impl Results {
         self.load_page(0, false, cx);
     }
 
+    /// Loads the files from `offset` in place of the rows shown. The old rows stay on screen
+    /// until the new ones arrive, so the page keeps its height and scroll position.
     pub(super) fn load_page(&mut self, offset: u64, debounce: bool, cx: &mut Context<Workspace>) {
+        self.fetch(offset, debounce, false, cx);
+    }
+
+    /// Appends the next page below the rows already shown, keeping the table where it is.
+    pub(super) fn load_more(&mut self, cx: &mut Context<Workspace>) {
+        let Some(saved) = &self.saved else { return };
+        if saved.loading || !saved.has_next {
+            return;
+        }
+        let offset = saved.offset + saved.files.len() as u64;
+        self.fetch(offset, false, true, cx);
+    }
+
+    fn fetch(&mut self, offset: u64, debounce: bool, append: bool, cx: &mut Context<Workspace>) {
         // Read the controls before borrowing the saved page mutably.
         let Some(saved) = &self.saved else { return };
         let filter = self.file_filter(&saved.scan, saved.duplicates_only, cx);
         let Some(saved) = &mut self.saved else { return };
         saved.request.take();
-        saved.offset = offset;
+        if !append {
+            saved.offset = offset;
+        }
         saved.loading = true;
         saved.error = None;
-        saved.files.clear();
-        saved.evidence.clear();
-        saved.has_next = false;
         let filter = match filter {
             Ok(filter) => filter,
             Err(error) => {
                 saved.loading = false;
                 saved.error = Some(format!("Could not apply age filter: {error}"));
-                self.replace_rows(FileRows::from_files(&[], 0, 0, "", None), cx);
+                self.replace_rows(FileRows::empty(), cx);
                 cx.notify();
                 return;
             }
@@ -123,23 +138,39 @@ impl Results {
                 match result {
                     Ok((files, evidence, has_next)) => {
                         saved.has_next = has_next;
-                        saved.files = files;
-                        saved.evidence = evidence;
+                        if append {
+                            saved.files.extend(files);
+                            saved.evidence.extend(evidence);
+                        } else {
+                            saved.files = files;
+                            saved.evidence = evidence;
+                        }
                     }
-                    Err(error) => saved.error = Some(format!("Could not load scan files: {error}")),
+                    Err(error) => {
+                        saved.has_next = false;
+                        if !append {
+                            saved.files.clear();
+                            saved.evidence.clear();
+                        }
+                        saved.error = Some(format!("Could not load scan files: {error}"));
+                    }
                 }
                 let rows = FileRows::from_files(
+                    &saved.scan.root,
                     &saved.files,
                     saved.scan.large_file_threshold,
                     saved.scan.progress.logical_bytes,
                     "",
                     Some(&saved.evidence),
                 );
-                results.replace_rows(rows, cx);
+                if append {
+                    results.append_rows(rows, cx);
+                } else {
+                    results.replace_rows(rows, cx);
+                }
                 cx.notify();
             });
         }));
-        self.replace_rows(FileRows::from_files(&[], 0, 0, "", None), cx);
         cx.notify();
     }
 }

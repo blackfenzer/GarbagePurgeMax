@@ -258,14 +258,18 @@ impl Workspace {
                     self.results.open_saved(report.saved.clone(), cx);
                 }
                 let groups = report.saved.duplicate_group_count + report.saved.similar_group_count;
-                if !report.cancelled && groups > 0 {
-                    let message = format!(
-                        "Found {} and {}.",
-                        count(report.saved.duplicate_group_count, "duplicate group"),
-                        count(report.saved.similar_group_count, "similar-image group")
-                    );
-                    // Review already holds this scan's groups, so the button only switches page.
-                    self.show_toast(message, Some(("Open Review", super::Page::Review)), cx);
+                if !report.cancelled {
+                    // Review already holds this scan's groups, so the toast only switches tab.
+                    if groups > 0 {
+                        let message = format!(
+                            "Smart scan found {} and {}.",
+                            count(report.saved.duplicate_group_count, "duplicate group"),
+                            count(report.saved.similar_group_count, "similar-image group")
+                        );
+                        self.show_toast(message, Some(("Open Clean up", super::Page::Review)), cx);
+                    } else {
+                        self.show_toast("Smart scan found no duplicates.".into(), None, cx);
+                    }
                 }
                 self.review.open(Some(report.saved), cx);
                 self.overview.load(cx);

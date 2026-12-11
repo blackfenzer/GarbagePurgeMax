@@ -9,15 +9,20 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::LazyLock;
+use std::time::Instant;
 
 use gpui_kit::{
-    Background, BorderStyle, Bounds, ContentMask, Hsla, IntoElement, Pixels, Point, SharedString,
-    Size, Styled as _, TextAlign, TextRun, Window, canvas, fill, outline, point, px, size,
+    BorderStyle, Bounds, ContentMask, Corners, Edges, FontWeight, Hsla, IntoElement, Pixels, Point,
+    SharedString, Size, Styled as _, TextAlign, TextRun, Window, canvas, linear_color_stop,
+    linear_gradient, point, px, quad, rgb, size,
 };
 use scan_store::SpaceNode;
 
+use super::super::scan::format_bytes;
 use super::super::theme::{on_type_color, type_color};
-use super::{box_fill, treemap};
+use super::super::ui;
+use super::{tint, treemap};
 
 /// Boxes narrower or shorter than this are left out; their bytes show as their folder.
 const MIN_TILE: f32 = 3.0;
@@ -30,6 +35,15 @@ const FOLDER_PADDING: f32 = 2.0;
 /// Room for a folder's name above its contents, when the folder is big enough to name.
 const HEADER: f32 = 14.0;
 const LABEL_SIZE: f32 = 10.0;
+/// Top-level boxes, after the design's tiles: 6 px apart, 10 px padding and corners, and a
+/// name and size above their contents.
+const TOP_GAP: f32 = 6.0;
+const TOP_PADDING: f32 = 10.0;
+const TOP_HEADER: f32 = 46.0;
+const TOP_RADIUS: f32 = 10.0;
+const NESTED_RADIUS: f32 = 6.0;
+const NAME_SIZE: f32 = 13.0;
+const SIZE_SIZE: f32 = 12.0;
 /// `Tile::child` for the box holding a folder's entries too small to draw.
 const SMALL_ENTRIES: u32 = u32::MAX;
 
@@ -57,6 +71,8 @@ struct Tile {
     kind: TileKind,
     main_type: &'static str,
     label: Option<SharedString>,
+    /// The logical size under a top-level box's name.
+    size_label: Option<SharedString>,
 }
 
 impl Tile {
@@ -88,17 +104,18 @@ pub(super) struct Hit {
     pub(super) logical_bytes: u64,
 }
 
-/// Colours, and the boxes to ring: the selected top-level entry and the box under the mouse.
+/// The boxes to ring: the selected top-level entry, the box under the mouse, and boxes
+/// whose names contain the search.
 pub(super) struct Highlight {
     pub(super) selected_child: Option<usize>,
     pub(super) hovered_tile: Option<u32>,
-    pub(super) ring: Hsla,
-    pub(super) small_entries: Hsla,
-    pub(super) background: Hsla,
     /// Lowercase search text; empty when not searching.
     pub(super) query: String,
-    pub(super) found: Hsla,
 }
+
+/// The selection ring: the rainbow's violet, since a painted outline takes one colour.
+const RING: u32 = 0x8b5cf6;
+const SMALL_ENTRIES_FILL: u32 = 0xf4f4f5;
 
 /// The canvas for `tree`, filling its container.
 pub(super) fn deep_canvas(
@@ -282,8 +299,18 @@ fn lay_out_folder(
             *labels += 1;
             Some(SharedString::from(name.name.to_string_lossy().into_owned()))
         };
+        let top = parent.is_none();
         let (kind, main_type, label) = match node {
             None => (TileKind::SmallEntries, "", None),
+            Some(node) if top => {
+                let fits = tile_width >= 70.0 && tile_height >= 52.0;
+                let kind = if node.is_folder {
+                    TileKind::Folder { open: false }
+                } else {
+                    TileKind::File
+                };
+                (kind, node.main_type, label(fits))
+            }
             Some(node) if node.is_folder => {
                 let fits = tile_width >= 60.0 && tile_height >= 40.0;
                 (
@@ -297,10 +324,14 @@ fn lay_out_folder(
                 (TileKind::File, node.main_type, label(fits))
             }
         };
-        let header = if label.is_some() && kind != TileKind::File {
-            HEADER
-        } else {
-            FOLDER_PADDING
+        let size_label = node
+            .filter(|_| top && label.is_some())
+            .map(|node| SharedString::from(format_bytes(node.logical_bytes)));
+        let (padding, header) = match (top, label.is_some() && kind != TileKind::File) {
+            (true, true) => (TOP_PADDING, TOP_HEADER),
+            (true, false) => (TOP_PADDING, TOP_PADDING),
+            (false, true) => (FOLDER_PADDING, HEADER),
+            (false, false) => (FOLDER_PADDING, FOLDER_PADDING),
         };
         tiles.push(Tile {
             x: tile_x,
@@ -312,15 +343,16 @@ fn lay_out_folder(
             kind,
             main_type,
             label,
+            size_label,
         });
         let Some(node) = node.filter(|node| node.is_folder) else {
             continue;
         };
         let inner = (
-            tile_x + FOLDER_PADDING,
+            tile_x + padding,
             tile_y + header,
-            tile_width - 2.0 * FOLDER_PADDING - 1.0,
-            tile_height - header - FOLDER_PADDING - 1.0,
+            tile_width - 2.0 * padding - 1.0,
+            tile_height - header - padding - 1.0,
         );
         if inner.2 >= MIN_TILE && inner.3 >= MIN_TILE {
             lay_out_folder(node, inner, Some(index), tiles, labels);
@@ -338,55 +370,78 @@ fn paint(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
+    // Top-level boxes sit apart with round corners; nested ones leave a 1 px seam.
     let tile_bounds = |tile: &Tile| {
-        // One pixel off the right and bottom leaves a seam between neighbours.
+        let (inset, trim) = if tile.parent.is_none() {
+            (TOP_GAP / 2.0, TOP_GAP)
+        } else {
+            (0.0, 1.0)
+        };
         Bounds::new(
-            bounds.origin + point(px(tile.x), px(tile.y)),
+            bounds.origin + point(px(tile.x + inset), px(tile.y + inset)),
             size(
-                px((tile.width - 1.0).max(1.0)),
-                px((tile.height - 1.0).max(1.0)),
+                px((tile.width - trim).max(1.0)),
+                px((tile.height - trim).max(1.0)),
             ),
         )
     };
-    window.paint_quad(fill(bounds, highlight.background));
+    let radius = |tile: &Tile| {
+        let largest = if tile.parent.is_none() {
+            TOP_RADIUS
+        } else {
+            NESTED_RADIUS
+        };
+        super::corner(tile.width, tile.height, largest)
+    };
+    let hairline = Hsla {
+        a: 0.06,
+        ..on_type_color()
+    };
     let found = layout
         .search
         .as_ref()
         .filter(|(query, _)| !query.is_empty())
         .map(|(_, found)| found);
     for (index, tile) in layout.tiles.iter().enumerate() {
-        let mut color = type_color(tile.main_type);
-        // While searching, files that don't match fade back so the matches stand out.
+        // Top-level boxes are the palest; open folders are paler than the files inside.
+        let lift = match (tile.parent.is_none(), tile.kind) {
+            (true, _) => 0.7,
+            (false, TileKind::Folder { open: true }) => 0.5,
+            _ => 0.15,
+        };
+        let mut fill = if tile.kind == TileKind::SmallEntries {
+            rgb(SMALL_ENTRIES_FILL).into()
+        } else {
+            tint(type_color(tile.main_type), lift)
+        };
+        // While searching, boxes that don't match fade back so the matches stand out.
         if found.is_some_and(|found| !found[index])
             && !matches!(tile.kind, TileKind::Folder { open: true })
         {
-            color.a = 0.25;
+            fill = tint(fill, 0.7);
         }
-        let background: Background = match tile.kind {
-            TileKind::File | TileKind::Folder { open: false } => box_fill(color),
-            // An open folder shows as a dark frame of its own colour around its contents.
-            TileKind::Folder { open: true } => Hsla {
-                l: color.l * 0.45,
-                ..color
-            }
-            .into(),
-            TileKind::SmallEntries => highlight.small_entries.into(),
-        };
-        window.paint_quad(fill(tile_bounds(tile), background));
+        window.paint_quad(quad(
+            tile_bounds(tile),
+            Corners::all(px(radius(tile))),
+            fill,
+            Edges::all(px(1.0)),
+            hairline,
+            BorderStyle::Solid,
+        ));
     }
 
     let font = window.text_style().font();
-    for tile in &layout.tiles {
-        let Some(text) = &tile.label else {
-            continue;
-        };
-        let color = match tile.kind {
-            TileKind::Folder { open: true } => Hsla {
-                a: 0.85,
-                ..gpui_kit::white()
-            },
-            _ => on_type_color(),
-        };
+    let bold = gpui_kit::Font {
+        weight: FontWeight::SEMIBOLD,
+        ..font.clone()
+    };
+    let mut draw = |text: &SharedString,
+                    font: &gpui_kit::Font,
+                    color: Hsla,
+                    font_size: f32,
+                    origin: Point<Pixels>,
+                    clip: Bounds<Pixels>,
+                    window: &mut Window| {
         let run = TextRun {
             len: text.len(),
             font: font.clone(),
@@ -397,37 +452,246 @@ fn paint(
         };
         let line = window
             .text_system()
-            .shape_line(text.clone(), px(LABEL_SIZE), &[run], None);
-        let clip = tile_bounds(tile);
-        let origin = clip.origin + point(px(3.0), px(1.0));
+            .shape_line(text.clone(), px(font_size), &[run], None);
         window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-            let _ = line.paint(origin, px(HEADER - 2.0), TextAlign::Left, None, window, cx);
+            let _ = line.paint(
+                origin,
+                px(font_size + 4.0),
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
         });
-    }
-
-    if let Some(found) = found {
-        for (tile, _) in layout.tiles.iter().zip(found).filter(|(_, found)| **found) {
-            window.paint_quad(outline(
-                tile_bounds(tile),
-                highlight.found,
-                BorderStyle::Solid,
-            ));
+    };
+    for tile in &layout.tiles {
+        let Some(text) = &tile.label else {
+            continue;
+        };
+        let clip = tile_bounds(tile);
+        if tile.parent.is_none() {
+            let inner = Bounds::new(
+                clip.origin + point(px(TOP_PADDING), px(0.0)),
+                size(clip.size.width - px(2.0 * TOP_PADDING), clip.size.height),
+            );
+            let origin = clip.origin + point(px(TOP_PADDING), px(TOP_PADDING - 2.0));
+            draw(
+                text,
+                &bold,
+                on_type_color(),
+                NAME_SIZE,
+                origin,
+                inner,
+                window,
+            );
+            if let Some(bytes) = &tile.size_label {
+                let origin = origin + point(px(0.0), px(NAME_SIZE + 6.0));
+                draw(
+                    bytes,
+                    &font,
+                    rgb(0x4b4b55).into(),
+                    SIZE_SIZE,
+                    origin,
+                    inner,
+                    window,
+                );
+            }
+        } else {
+            let origin = clip.origin + point(px(3.0), px(0.0));
+            draw(
+                text,
+                &font,
+                on_type_color(),
+                LABEL_SIZE,
+                origin,
+                clip,
+                window,
+            );
         }
     }
 
+    let ring = |tile: &Tile, color: Hsla, width: f32| {
+        let inner = tile_bounds(tile);
+        quad(
+            Bounds::new(
+                inner.origin - point(px(width - 1.0), px(width - 1.0)),
+                size(
+                    inner.size.width + px(2.0 * (width - 1.0)),
+                    inner.size.height + px(2.0 * (width - 1.0)),
+                ),
+            ),
+            Corners::all(px(radius(tile) + width - 1.0)),
+            gpui_kit::transparent_black(),
+            Edges::all(px(width)),
+            color,
+            BorderStyle::Solid,
+        )
+    };
+    let accent: Hsla = rgb(RING).into();
+    if let Some(found) = found {
+        for (tile, _) in layout.tiles.iter().zip(found).filter(|(_, found)| **found) {
+            window.paint_quad(ring(tile, accent, 1.5));
+        }
+    }
     let selected = highlight.selected_child.and_then(|child| {
         layout
             .tiles
             .iter()
             .find(|tile| tile.parent.is_none() && tile.child as usize == child)
     });
-    let hovered = highlight
+    if let Some(tile) = selected {
+        window.paint_quad(ring(tile, accent, 2.0));
+    }
+    if let Some(tile) = highlight
         .hovered_tile
-        .and_then(|index| layout.tiles.get(index as usize));
-    for tile in selected.into_iter().chain(hovered) {
-        window.paint_quad(outline(
-            tile_bounds(tile),
-            highlight.ring,
+        .and_then(|index| layout.tiles.get(index as usize))
+    {
+        let phase = FLOW_START.elapsed().as_secs_f32() / ui::RAINBOW_FLOW_SECONDS;
+        paint_rainbow_ring(tile_bounds(tile), radius(tile), -phase, window);
+        // Keep painting while hovered so the colours flow around the box.
+        window.request_animation_frame();
+    }
+}
+
+/// When the hover ring's colours started flowing; only the phase matters.
+static FLOW_START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// A 2 px rainbow around `tile`, its colours shifted by `phase`. GPUI borders take one
+/// colour, so each straight edge is a gradient strip and each corner a one-colour arc.
+fn paint_rainbow_ring(tile: Bounds<Pixels>, radius: f32, phase: f32, window: &mut Window) {
+    const WIDTH: f32 = 2.0;
+    let outer = Bounds::new(
+        tile.origin - point(px(1.0), px(1.0)),
+        size(tile.size.width + px(2.0), tile.size.height + px(2.0)),
+    );
+    let (x, y) = (outer.origin.x, outer.origin.y);
+    let (width, height) = (outer.size.width, outer.size.height);
+    let radius = (radius + 1.0)
+        .min(f32::from(width) / 2.0)
+        .min(f32::from(height) / 2.0);
+    let corner = px(radius.max(WIDTH));
+    let at = |offset: f32| ui::rainbow_at(phase + offset);
+    // Corners clockwise from top left, at a quarter of the loop each.
+    let corners = [
+        (point(x, y), 0.0),
+        (point(x + width - corner, y), 0.25),
+        (point(x + width - corner, y + height - corner), 0.5),
+        (point(x, y + height - corner), 0.75),
+    ];
+    for (index, (origin, offset)) in corners.into_iter().enumerate() {
+        let round = px(radius);
+        let none = px(0.0);
+        let line = px(WIDTH);
+        let (corners, edges) = match index {
+            0 => (
+                Corners {
+                    top_left: round,
+                    top_right: none,
+                    bottom_right: none,
+                    bottom_left: none,
+                },
+                Edges {
+                    top: line,
+                    right: none,
+                    bottom: none,
+                    left: line,
+                },
+            ),
+            1 => (
+                Corners {
+                    top_left: none,
+                    top_right: round,
+                    bottom_right: none,
+                    bottom_left: none,
+                },
+                Edges {
+                    top: line,
+                    right: line,
+                    bottom: none,
+                    left: none,
+                },
+            ),
+            2 => (
+                Corners {
+                    top_left: none,
+                    top_right: none,
+                    bottom_right: round,
+                    bottom_left: none,
+                },
+                Edges {
+                    top: none,
+                    right: line,
+                    bottom: line,
+                    left: none,
+                },
+            ),
+            _ => (
+                Corners {
+                    top_left: none,
+                    top_right: none,
+                    bottom_right: none,
+                    bottom_left: round,
+                },
+                Edges {
+                    top: none,
+                    right: none,
+                    bottom: line,
+                    left: line,
+                },
+            ),
+        };
+        window.paint_quad(quad(
+            Bounds::new(origin, size(corner, corner)),
+            corners,
+            gpui_kit::transparent_black(),
+            edges,
+            at(offset),
+            BorderStyle::Solid,
+        ));
+    }
+    // Straight edges between the corners, each a gradient between its corners' colours.
+    let strips = [
+        (
+            Bounds::new(point(x + corner, y), size(width - corner * 2.0, px(WIDTH))),
+            90.0,
+            0.0,
+        ),
+        (
+            Bounds::new(
+                point(x + width - px(WIDTH), y + corner),
+                size(px(WIDTH), height - corner * 2.0),
+            ),
+            180.0,
+            0.25,
+        ),
+        (
+            Bounds::new(
+                point(x + corner, y + height - px(WIDTH)),
+                size(width - corner * 2.0, px(WIDTH)),
+            ),
+            270.0,
+            0.5,
+        ),
+        (
+            Bounds::new(point(x, y + corner), size(px(WIDTH), height - corner * 2.0)),
+            0.0,
+            0.75,
+        ),
+    ];
+    for (bounds, angle, offset) in strips {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            continue;
+        }
+        window.paint_quad(quad(
+            bounds,
+            Corners::default(),
+            linear_gradient(
+                angle,
+                linear_color_stop(at(offset), 0.0),
+                linear_color_stop(at(offset + 0.25), 1.0),
+            ),
+            Edges::default(),
+            gpui_kit::transparent_black(),
             BorderStyle::Solid,
         ));
     }

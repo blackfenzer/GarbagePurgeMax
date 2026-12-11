@@ -10,18 +10,17 @@ use std::sync::{
 
 use cleanup_engine::{FolderContents, NativeTrash};
 use gpui_kit::assets::IconName;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Icon,
-    button::{Button, ButtonVariants as _},
-};
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, div, hsla, px,
+    AnyElement, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    div, px,
 };
-use scan_engine::assess_risk;
+use scan_engine::{RiskTier, assess_risk};
 use scan_store::{QueueEntry, SavedScan};
 
+use super::ui::{self, Tone, Variant, color};
 use super::{Page, Workspace, cleanup, scan::format_bytes, storage};
 
 enum Stage {
@@ -116,7 +115,11 @@ impl Workspace {
                     let outcome =
                         cleanup::job::execute_chosen(&mut store, &entry, &NativeTrash, &cancel)?;
                     if outcome.moved == 1 {
-                        return Ok((true, "Moved to Trash. Restore it from Recovery History; scan again to refresh sizes.".to_string()));
+                        return Ok((
+                            true,
+                            "Moved to Trash. Restore it from History; scan again to refresh sizes."
+                                .to_string(),
+                        ));
                     }
                     // The journal holds the reason the move was refused.
                     let reason = store
@@ -156,187 +159,177 @@ impl Workspace {
     /// The dialog over the whole window, or nothing when it is closed.
     pub(super) fn trash_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let prompt = self.trash.as_ref()?;
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let name = prompt.path.file_name().map_or_else(
             || prompt.path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let fact = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(96.0))
-                .p_2()
-                .rounded(px(4.0))
-                .bg(theme.muted)
-                .child(div().text_xs().text_color(muted).child(label))
-                .child(div().font_semibold().child(value))
+        let close_listener = || {
+            cx.listener(
+                |workspace: &mut Workspace, _: &ClickEvent, _: &mut Window, cx| {
+                    workspace.trash = None;
+                    cx.notify();
+                },
+            )
         };
-        let close = Button::new("trash-close")
-            .outline()
-            .label("Cancel")
-            .on_click(cx.listener(|workspace, _, _, cx| {
-                workspace.trash = None;
-                cx.notify();
-            }));
+        let cancel = || {
+            ui::button("trash-close", "Cancel", Variant::Ghost, true, true)
+                .on_click(close_listener())
+        };
+        let note = |text: String| {
+            div()
+                .text_size(px(13.))
+                .text_color(color(ui::MUTED))
+                .child(text)
+        };
 
-        let mut body = div().flex().flex_col().gap_3();
-        let mut actions = div().flex().flex_wrap().justify_end().gap_2();
+        let mut body = div().flex().flex_col().gap(px(12.));
+        let mut footer = div().flex().gap(px(8.));
         match &prompt.stage {
             Stage::Inspecting => {
-                body = body.child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Checking the item and listing what is inside…"),
-                );
-                actions = actions.child(close);
+                body = body.child(note("Checking the item and listing what is inside…".into()));
+                footer = footer.child(cancel());
             }
-            Stage::Moving => {
-                body = body.child(div().text_sm().child("Moving to Trash…"));
-            }
+            Stage::Moving => body = body.child(note("Moving to Trash…".into())),
             Stage::Finished { moved, message } => {
-                let moved = *moved;
                 body = body.child(
                     div()
                         .flex()
                         .items_start()
-                        .gap_2()
-                        .text_sm()
+                        .gap(px(8.))
+                        .text_size(px(13.))
                         .child(
-                            Icon::new(if moved {
-                                IconName::CircleCheck
-                            } else {
-                                IconName::TriangleAlert
-                            })
-                            .text_color(theme.primary),
+                            div()
+                                .flex_none()
+                                .pt(px(2.))
+                                .text_color(color(if *moved { 0x067647 } else { 0xb54708 }))
+                                .child(Icon::new(if *moved {
+                                    IconName::CircleCheck
+                                } else {
+                                    IconName::TriangleAlert
+                                })),
                         )
-                        .child(div().flex_1().min_w(px(0.0)).child(message.clone())),
+                        .child(div().flex_1().min_w(px(0.)).child(message.clone())),
                 );
-                if moved {
-                    actions = actions.child(
-                        Button::new("trash-open-recovery")
-                            .outline()
-                            .label("Open Recovery History")
-                            .on_click(cx.listener(|workspace, _, _, cx| {
-                                workspace.trash = None;
-                                workspace.show_page(Page::Recovery);
-                                workspace.load_page(Page::Recovery, cx);
-                            })),
+                if *moved {
+                    footer = footer.child(
+                        ui::button(
+                            "trash-open-recovery",
+                            "Open History",
+                            Variant::Ghost,
+                            true,
+                            true,
+                        )
+                        .on_click(cx.listener(|workspace, _, _, cx| {
+                            workspace.trash = None;
+                            workspace.show_page(Page::Recovery);
+                            workspace.load_page(Page::Recovery, cx);
+                        })),
                     );
                 }
-                actions =
-                    actions.child(Button::new("trash-done").primary().label("Close").on_click(
-                        cx.listener(|workspace, _, _, cx| {
-                            workspace.trash = None;
-                            cx.notify();
-                        }),
-                    ));
+                footer = footer.child(
+                    ui::button("trash-done", "Close", Variant::Primary, true, true)
+                        .on_click(close_listener()),
+                );
             }
             Stage::Ready { entry, contents } => {
                 let risk = assess_risk(&entry.source, false);
                 let mut facts = div()
                     .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(fact("Size", format_bytes(entry.proof.logical_bytes)));
-                if let Some(contents) = contents {
-                    facts = facts
-                        .child(fact("Files", contents.files.to_string()))
-                        .child(fact("Folders", contents.folders.to_string()));
-                } else {
-                    facts = facts.child(fact(
+                    .gap(px(8.))
+                    .child(ui::stat("Size", format_bytes(entry.proof.logical_bytes)));
+                facts = match contents {
+                    Some(contents) => facts
+                        .child(ui::stat("Files", contents.files.to_string()))
+                        .child(ui::stat("Folders", contents.folders.to_string())),
+                    None => facts.child(ui::stat(
                         "Kind",
                         if entry.proof.directory {
                             "Empty folder"
                         } else {
                             "File"
-                        }
-                        .into(),
-                    ));
-                }
+                        },
+                    )),
+                };
+                let tone = match risk.tier {
+                    RiskTier::Protected => Tone::Danger,
+                    RiskTier::High => Tone::Check,
+                    RiskTier::Unknown => Tone::Neutral,
+                    RiskTier::Low => Tone::Safe,
+                };
                 body = body.child(facts).child(
                     div()
-                        .text_sm()
-                        .child(div().font_semibold().child(risk.tier.label()))
-                        .child(div().text_color(muted).child(risk.reason)),
-                );
-                if let Some(contents) = contents {
-                    let mut largest = div()
                         .flex()
-                        .flex_col()
-                        .border_1()
-                        .border_color(theme.border)
-                        .rounded(px(4.0))
-                        .child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_xs()
-                                .text_color(muted)
-                                .bg(theme.muted)
-                                .child("Largest files inside"),
-                        );
-                    for (path, bytes) in &contents.largest {
-                        let name = path.file_name().unwrap_or(path.as_os_str());
-                        largest = largest.child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap_2()
-                                .px_2()
-                                .py_1()
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .text_xs()
-                                .child(
-                                    gpui_kit::img(crate::file_icons::icon_path(name, false))
-                                        .size(px(14.0))
-                                        .flex_none(),
-                                )
-                                // Paths wrap so deep folders stay readable.
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .child(path.display().to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(muted)
-                                        .child(format_bytes(*bytes)),
+                        .items_center()
+                        .gap(px(8.))
+                        .child(ui::tone_chip(risk.tier.label(), tone))
+                        .child(ui::info_hint("trash-risk", risk.reason)),
+                );
+                if let Some(contents) = contents
+                    .as_ref()
+                    .filter(|contents| !contents.largest.is_empty())
+                {
+                    body =
+                        body.child(ui::caption("Largest inside")).child(
+                            ui::card().flex().flex_col().overflow_hidden().children(
+                                contents.largest.iter().enumerate().map(
+                                    |(index, (path, bytes))| {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .px(px(12.))
+                                            .py(px(7.))
+                                            .when(index > 0, |row| {
+                                                row.border_t_1().border_color(color(ui::ROW_LINE))
+                                            })
+                                            .text_xs()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w(px(0.))
+                                                    .text_color(color(ui::TEXT))
+                                                    .text_ellipsis()
+                                                    .whitespace_nowrap()
+                                                    .overflow_hidden()
+                                                    .child(path.display().to_string()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_none()
+                                                    .text_color(color(ui::MUTED))
+                                                    .child(format_bytes(*bytes)),
+                                            )
+                                    },
                                 ),
+                            ),
                         );
-                    }
-                    body = body.child(largest);
-                    let mut notes = Vec::new();
+                }
+                if let Some(contents) = contents {
                     if contents.links > 0 {
-                        notes.push(format!(
-                            "{} links move as links; the files they point to stay.",
+                        body = body.child(ui::caption(format!(
+                            "{} links move as links; what they point to stays.",
                             contents.links
-                        ));
+                        )));
                     }
                     if contents.read_only > 0 {
-                        notes.push(format!("{} read-only items inside.", contents.read_only));
+                        body = body.child(ui::caption(format!(
+                            "{} read-only items inside.",
+                            contents.read_only
+                        )));
                     }
-                    body = body.children(
-                        notes
-                            .into_iter()
-                            .map(|note| div().text_xs().text_color(muted).child(note)),
-                    );
                 }
-                body = body.child(div().text_xs().text_color(muted).child(
-                    "It goes to the Trash / Recycle Bin and is listed in Recovery History, where you can restore it. If anything here changes before it moves, nothing is moved.",
+                body = body.child(ui::caption(
+                    "Restore it anytime from History. If it changes before moving, nothing moves.",
                 ));
-                actions = actions.child(close).child(
-                    Button::new("trash-confirm")
-                        .danger()
-                        .icon(Icon::new(IconName::Trash))
-                        .label("Move to Trash")
-                        .on_click(cx.listener(|workspace, _, _, cx| workspace.confirm_trash(cx))),
+                footer = footer.child(cancel()).child(
+                    ui::button(
+                        "trash-confirm",
+                        "Move to Trash",
+                        Variant::Primary,
+                        true,
+                        true,
+                    )
+                    .on_click(cx.listener(|workspace, _, _, cx| workspace.confirm_trash(cx))),
                 );
             }
         }
@@ -345,14 +338,14 @@ impl Workspace {
             matches!(&prompt.stage, Stage::Ready { entry, .. } if entry.proof.directory);
         let item = div()
             .flex()
-            .items_start()
-            .gap_2()
+            .items_center()
+            .gap(px(10.))
             .child(
                 gpui_kit::img(crate::file_icons::icon_path(
                     prompt.path.file_name().unwrap_or(prompt.path.as_os_str()),
                     is_folder,
                 ))
-                .size(px(20.0))
+                .size(px(24.))
                 .flex_none(),
             )
             .child(
@@ -360,76 +353,28 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .min_w(px(0.0))
-                    .child(div().font_semibold().child(name))
+                    .min_w(px(0.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(name))
                     .child(
                         div()
                             .text_xs()
-                            .text_color(muted)
+                            .text_color(color(ui::MUTED))
                             .child(prompt.path.display().to_string()),
                     ),
             );
-        Some(modal(
+        // Closing mid-move would hide the outcome, so the × appears only when it is safe.
+        let close = if matches!(prompt.stage, Stage::Moving) {
+            div().id("trash-dialog-close")
+        } else {
+            ui::close_button("trash-dialog-close").on_click(close_listener())
+        };
+        Some(ui::modal(
             "trash-dialog",
-            IconName::Trash,
             "Move to Trash?",
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(item)
-                .child(body)
-                .child(actions),
-            cx,
+            480.,
+            div().flex().flex_col().gap(px(16.)).child(item).child(body),
+            Some(footer.into_any_element()),
+            close,
         ))
     }
-}
-
-/// A dialog over the whole window: a titled card on a dimmed backdrop that blocks clicks
-/// to the page underneath. Both layouts draw it the same way.
-pub(super) fn modal(
-    id: &'static str,
-    icon: IconName,
-    title: &'static str,
-    content: impl IntoElement,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme();
-    let card = div()
-        .id(id)
-        .flex()
-        .flex_col()
-        .gap_3()
-        .w(px(560.0))
-        .max_w(gpui_kit::relative(0.92))
-        .max_h(gpui_kit::relative(0.85))
-        .p_5()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.popover)
-        .text_color(theme.popover_foreground)
-        .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_lg()
-                .font_semibold()
-                .child(Icon::new(icon).text_color(theme.primary))
-                .child(title),
-        )
-        .child(content);
-    div()
-        .id("modal-backdrop")
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(hsla(0.0, 0.0, 0.0, 0.6))
-        .occlude()
-        .child(card)
-        .into_any_element()
 }

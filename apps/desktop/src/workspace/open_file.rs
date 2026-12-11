@@ -5,10 +5,14 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Sizable as _};
-use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, Div, ParentElement as _, Styled as _, div};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::{
+    App, Div, ElementId, InteractiveElement as _, ParentElement as _, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px,
+};
+
+use super::ui;
 
 /// Extensions the operating system would run, launch or install when opened.
 const RUNS_CODE: [&str; 36] = [
@@ -58,44 +62,105 @@ const REVEAL_LABEL: &str = if cfg!(target_os = "macos") {
     "Show in folder"
 };
 
-/// The buttons for `path`; `id` keeps their element ids distinct between views.
+/// An action's tint: icon colour and soft background.
+#[derive(Clone, Copy)]
+pub(super) enum Tint {
+    /// Open: green.
+    Go,
+    /// Reveal: violet.
+    Place,
+    /// Quick Look: amber.
+    Preview,
+    /// Details: blue.
+    Info,
+    /// Move to Trash: red.
+    Danger,
+}
+
+impl Tint {
+    fn colors(self) -> (u32, u32) {
+        match self {
+            Self::Go => (0x067647, 0xecfdf3),
+            Self::Place => (0x6d28d9, 0xf5f3ff),
+            Self::Preview => (0xb54708, 0xfff6e5),
+            Self::Info => (0x1d4ed8, 0xeff4ff),
+            Self::Danger => (0xb42318, 0xfef3f2),
+        }
+    }
+}
+
+/// Open, Show in Finder and Quick Look for `path` as tinted icon buttons, each naming its
+/// action in a tooltip; `id` keeps their element ids distinct between views.
 pub(super) fn buttons(id: &'static str, path: &Path) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .gap(px(8.))
+        .children(icon_buttons(id, path))
+}
+
+/// The same buttons, for callers that add their own to the row.
+pub(super) fn icon_buttons(id: &'static str, path: &Path) -> Vec<Stateful<Div>> {
     let runs_code = runs_code(path);
     let reveal = path.to_path_buf();
     let open = path.to_path_buf();
     let look = path.to_path_buf();
-    div()
-        .flex()
-        .flex_wrap()
-        .gap_2()
-        .child(
-            Button::new((id, 0usize))
-                .small()
-                .outline()
-                .label(REVEAL_LABEL)
-                .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+    let open_button = if runs_code {
+        icon_button(
+            (id, 1usize),
+            IconName::ExternalLink,
+            Tint::Go,
+            "Opening would run code, so it is only revealed",
         )
-        .child(
-            Button::new((id, 1usize))
-                .small()
-                .outline()
-                .label(if runs_code {
-                    "Open (runs code)"
-                } else {
-                    "Open"
-                })
-                .disabled(runs_code)
-                .on_click(move |_, _, cx| open_unless_executable(&open, cx)),
+        .opacity(0.45)
+        .cursor_default()
+    } else {
+        icon_button((id, 1usize), IconName::ExternalLink, Tint::Go, "Open")
+            .on_click(move |_, _, cx| open_unless_executable(&open, cx))
+    };
+    let mut buttons = vec![
+        open_button,
+        icon_button(
+            (id, 0usize),
+            IconName::FolderOpen,
+            Tint::Place,
+            REVEAL_LABEL,
         )
-        .when(cfg!(target_os = "macos"), |row| {
-            row.child(
-                Button::new((id, 2usize))
-                    .small()
-                    .outline()
-                    .label("Quick Look")
-                    .on_click(move |_, _, _| quick_look(look.clone())),
-            )
-        })
+        .on_click(move |_, _, cx| cx.reveal_path(&reveal)),
+    ];
+    if cfg!(target_os = "macos") {
+        buttons.push(
+            icon_button((id, 2usize), IconName::Eye, Tint::Preview, "Quick Look")
+                .on_click(move |_, _, _| quick_look(look.clone())),
+        );
+    }
+    buttons
+}
+
+/// A 32 px tinted icon button whose tooltip names its action.
+pub(super) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    tint: Tint,
+    tooltip: &'static str,
+) -> Stateful<Div> {
+    let (ink, background) = tint.colors();
+    ui::with_tooltip(
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .rounded(px(9.))
+            .bg(ui::color(background))
+            .text_color(ui::color(ink))
+            .cursor_pointer()
+            .hover(move |button| button.border_1().border_color(ui::color(ink)))
+            .child(Icon::new(icon).small()),
+        tooltip,
+    )
 }
 
 /// Whether opening `path` would run it, judged by its name alone so rendering does no I/O.
@@ -138,8 +203,19 @@ fn quick_look(path: PathBuf) {
     if !path.is_absolute() {
         return;
     }
-    match Command::new("qlmanage")
-        .arg("-p")
+    // `qlmanage -p` aborts inside AVKit on movies (seen with .mp4 on macOS 27), so video and
+    // audio preview in QuickTime Player instead, which only plays them.
+    let media = matches!(scan_engine::file_type(&path), "Video" | "Audio");
+    let mut command = if media {
+        let mut open = Command::new("open");
+        open.args(["-a", "QuickTime Player"]);
+        open
+    } else {
+        let mut qlmanage = Command::new("qlmanage");
+        qlmanage.arg("-p");
+        qlmanage
+    };
+    match command
         .arg(&path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())

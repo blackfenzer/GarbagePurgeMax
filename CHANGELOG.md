@@ -2,6 +2,7 @@
 
 ## Unreleased — 2026-12-11
 
+- **One look, built to the design:** Clinical is now the only theme. Every screen is redrawn with the app's own components to match the approved design: a top bar with file search (⌘K), Space with a capacity header, map, files table and details, Clean up with findings, items and a queue tray, and History as one list with Restore. Explanations moved into ⓘ tooltips. The files table can be limited to the folder open in the map.
 - **Clinical, the new default look:** white, hairline borders, an hourglass logo and the bundled Plus Jakarta Sans font. Three tabs replace the page list: **Space** (disk, Space Map and files), **Clean up** (Review beside the queue) and **History** (scans beside moves and restores). Scan scope, exclusions, analysis workers, theme and Check for updates moved into a **Settings** dialog. Workbench and Amber Deck stay available in Settings.
 - **Files table:** choose columns (Size, Share of scan, Kind, Modified, Created, Location, Finding), click Name, Size or Modified to sort, and page through 1,000 files at a time. The Space Map list shows every entry in a folder instead of the first 300.
 - **Space Map scrolls in both themes.** A folder with many entries pushed the inspector and controls past the window. The page now scrolls when the window is short, the size list keeps its own scroll and never shrinks below a usable height, and Workbench's treemap and inspector column scrolls on its own.

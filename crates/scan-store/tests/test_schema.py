@@ -47,6 +47,7 @@ class SchemaTests(unittest.TestCase):
             {
                 "scan_id": scan, "search": search, "limit": limit, "offset": offset,
                 "file_type": "", "modified_before": None, "modified_before_nanos": None,
+                "folder_start": None, "folder_end": None,
             },
         ).fetchall()
 

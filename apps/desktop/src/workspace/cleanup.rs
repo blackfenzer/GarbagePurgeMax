@@ -1,18 +1,21 @@
-use std::path::PathBuf;
+//! The cleanup queue and recovery journal. The Clean up tab's tray shows the queue; History
+//! lists moved and restored items with their Restore actions.
+
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
 
 use cleanup_engine::NativeTrash;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, button::Button};
+use gpui_kit::assets::IconName;
 use gpui_kit::{
-    AppContext as _, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    AppContext as _, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, div, px,
 };
 use scan_store::{CleanupItem, CleanupState, SavedScan};
 
+use super::ui::{self, Tone, Variant, color};
 use super::{Page, Workspace, scan::format_bytes, storage};
 
 pub(super) mod job;
@@ -25,7 +28,6 @@ const HISTORY_PAGE: u32 = 30;
 pub(super) struct Cleanup {
     queue: Vec<CleanupItem>,
     history: Vec<CleanupItem>,
-    history_offset: u64,
     has_next: bool,
     pub(super) busy: bool,
     confirm: bool,
@@ -44,14 +46,25 @@ impl Drop for Cleanup {
 }
 
 impl Cleanup {
-    /// Queued items and their total logical size, for the Amber Deck footer.
-    pub(super) fn queue_summary(&self) -> (usize, u64) {
-        let bytes = self.queue.iter().fold(0_u64, |sum, item| {
-            sum.saturating_add(item.entry.proof.logical_bytes)
-        });
-        (self.queue.len(), bytes)
+    /// The queue entry for `path`, if it is queued.
+    pub(super) fn queued_id(&self, path: &Path) -> Option<i64> {
+        self.queue
+            .iter()
+            .find(|item| item.entry.source == path)
+            .map(|item| item.id)
     }
 
+    /// Moved, restored and refused items loaded so far, newest first.
+    pub(super) fn recovery(&self) -> &[CleanupItem] {
+        &self.history
+    }
+
+    pub(super) fn has_more_recovery(&self) -> bool {
+        self.has_next
+    }
+
+    /// Loads the queue and recovery history. An `offset` above zero appends the next page
+    /// of history instead of starting over.
     pub(super) fn load(&mut self, offset: u64, cx: &mut Context<Workspace>) {
         if self.busy {
             return;
@@ -83,8 +96,11 @@ impl Cleanup {
                         cleanup.queue = queue;
                         cleanup.has_next = history.len() > HISTORY_PAGE as usize;
                         history.truncate(HISTORY_PAGE as usize);
-                        cleanup.history = history;
-                        cleanup.history_offset = offset;
+                        if offset == 0 {
+                            cleanup.history = history;
+                        } else {
+                            cleanup.history.extend(history);
+                        }
                     }
                     Err(error) => {
                         cleanup.status = Some(format!("Could not load cleanup history: {error}"))
@@ -96,127 +112,335 @@ impl Cleanup {
         cx.notify();
     }
 
-    pub(super) fn render(&self, history: bool, scan_active: bool, cx: &Context<Workspace>) -> Div {
-        let muted = cx.theme().muted_foreground;
-        let mut page = div().flex().flex_col().size_full().gap_3().p_6()
-            .child(div().flex().justify_between().items_center()
-                .child(div().text_xl().font_semibold().child(if history { "Recovery History" } else { "Cleanup Queue" }))
-                .child(Button::new("refresh-cleanup").small().label("Refresh").disabled(self.busy)
-                    .on_click(cx.listener(|workspace, _, _, cx| { let offset = workspace.cleanup.history_offset; workspace.cleanup.load(offset, cx); }))))
-            .child(div().text_sm().text_color(muted).child("Scans are read-only. Only explicitly confirmed queue items move to OS Trash / Recycle Bin. Protected items and hard links are blocked. Restore is available until the OS trash is emptied."))
-            .children(self.status.as_ref().map(|status| div().text_sm().child(status.clone())))
-            .children(self.busy.then(|| div().text_sm().child("Working in the background…")))
-            .children(self.cancel.as_ref().map(|_| Button::new("cancel-cleanup").small().label("Stop after current action")
-                .on_click(cx.listener(|workspace, _, _, cx| { if let Some(cancel) = &workspace.cleanup.cancel { cancel.store(true, Ordering::Relaxed); } workspace.cleanup.status = Some("Cancellation requested; the current native action will be recorded.".into()); cx.notify(); })).into_any_element()));
-        if !history {
-            let bytes = self.queue.iter().fold(0_u64, |sum, item| {
-                sum.saturating_add(item.entry.proof.logical_bytes)
-            });
-            let allocated = self.queue.iter().try_fold(0_u64, |sum, item| {
-                sum.checked_add(item.entry.proof.allocated_bytes?)
-            });
-            page = page.child(div().text_sm().child(format!("{} items · {} logical size · immediate space release expected: 0 B", self.queue.len(), format_bytes(bytes))))
-                .child(div().text_sm().text_color(muted).child(format!("Potential allocation upper bound after OS trash is emptied: {}. Shared clones, compression, sparse files, metadata and cloud storage make actual reclamation uncertain. This app never empties Trash.", allocated.map(format_bytes).unwrap_or_else(|| "unknown".into()))));
-            if self.confirm {
-                page = page.child(div().flex().flex_col().gap_2().p_3().border_1().border_color(cx.theme().border)
-                    .child(div().font_semibold().child(format!("Confirm moving these {} reviewed items?", self.queue.len())))
-                    .child(div().text_sm().child("Each listed original path will disappear. Keep paths remain in place. Close applications using these files. Recovery depends on the OS Trash and the saved receipts; interrupted actions may require manual inspection."))
-                    .child(Button::new("confirm-cleanup").label("Confirm move to Trash / Recycle Bin").disabled(self.busy || scan_active)
-                        .on_click(cx.listener(|workspace, _, _, cx| workspace.execute_cleanup(cx))))
-                    .child(Button::new("cancel-confirm-cleanup").small().label("Back to review").on_click(cx.listener(|workspace, _, _, cx| { workspace.cleanup.confirm = false; cx.notify(); }))));
-            } else {
-                page = page.child(
-                    Button::new("review-cleanup-confirmation")
-                        .label("Review confirmation")
-                        .disabled(
-                            self.busy
-                                || scan_active
-                                || self.queue.is_empty()
-                                || !NativeTrash::supported(),
-                        )
-                        .on_click(cx.listener(|workspace, _, _, cx| {
-                            workspace.cleanup.confirm = true;
-                            cx.notify();
-                        })),
-                );
-            }
-        }
-        let items = if history { &self.history } else { &self.queue };
-        let rows = items.iter().map(|item| {
-            let id = item.id;
-            let mut row = div().flex().flex_col().gap_2().p_3().border_b_1().border_color(cx.theme().border)
-                .child(div().font_semibold().child(item.entry.source.display().to_string()))
-                .child(div().text_sm().child(format!("{} · {} logical · scan {}", item.state.label(), format_bytes(item.entry.proof.logical_bytes), item.entry.scan_id)))
-                .child(div().text_sm().text_color(muted).child(item.entry.reason.clone()))
-                .child(div().text_sm().child(item.entry.keeper.as_ref().map_or_else(|| "No duplicate keeper: this is a metadata candidate or empty directory.".into(), |(path, _)| format!("Keep this copy: {}", path.display()))))
-                .children((!item.message.is_empty()).then(|| div().text_sm().child(item.message.clone())));
-            if let (Some(before), Some(after)) = (item.available_before, item.available_after) {
-                row = row.child(div().text_xs().text_color(muted).child(format!("Observed volume available-space change: {:+} bytes (not attributable to cleanup alone).", i128::from(after) - i128::from(before))));
-            }
-            if !history {
-                row = row.child(Button::new(("remove-queued", id as u64)).small().label("Remove from queue").disabled(self.busy)
-                    .on_click(cx.listener(move |workspace, _, _, cx| workspace.remove_cleanup(id, cx))));
-            } else if let Some(receipt) = &item.receipt {
-                row = row.child(div().text_xs().text_color(muted).child(format!("Recovery location: {}", receipt.path.display())));
-                if matches!(item.state, CleanupState::Trashed | CleanupState::Attention) {
-                    let confirming = self.restore_confirm == Some(id);
-                    row = row.child(Button::new(("restore-cleanup", id as u64)).small()
-                        .label(if confirming { "Confirm restore to original path" } else { "Review restore" }).disabled(self.busy || scan_active)
-                        .on_click(cx.listener(move |workspace, _, _, cx| {
-                            if workspace.cleanup.restore_confirm == Some(id) { workspace.restore_cleanup(id, cx); }
-                            else { workspace.cleanup.restore_confirm = Some(id); cx.notify(); }
-                        })));
-                    if confirming {
-                        row = row.child(div().text_sm().child("Restore the item to the original path shown above. An existing destination will not be overwritten."))
-                            .child(Button::new(("cancel-restore", id as u64)).small().label("Cancel restore")
-                                .on_click(cx.listener(|workspace, _, _, cx| { workspace.cleanup.restore_confirm = None; cx.notify(); })));
-                    }
-                }
-            }
-            if history && matches!(item.state, CleanupState::Attention | CleanupState::Trashed) {
-                row = row.child(Button::new(("reconcile-cleanup", id as u64)).small().label("Verify original location").disabled(self.busy || scan_active)
-                    .on_click(cx.listener(move |workspace, _, _, cx| workspace.reconcile_cleanup(id, cx))));
-            }
-            row
+    /// The Clean up tab's right column: queued items, what they free, and Move to Trash.
+    /// `locked` is true while a scan, analysis or settings change must finish first.
+    pub(super) fn render_tray(&self, locked: bool, cx: &Context<Workspace>) -> Div {
+        let bytes = self.queue.iter().fold(0_u64, |sum, item| {
+            sum.saturating_add(item.entry.proof.logical_bytes)
         });
-        page = page.child(div().id("cleanup-items").flex_1().min_h(px(0.)).overflow_y_scroll().children(rows)
-            .children(items.is_empty().then(|| div().text_sm().child(if history { "No recovery history yet." } else { "Add files or empty folders from Review. For exact duplicates, select a kept copy first." }))));
-        if history {
-            let previous = self.history_offset.saturating_sub(u64::from(HISTORY_PAGE));
-            let next = self.history_offset + u64::from(HISTORY_PAGE);
-            page = page.child(
+        let count = self.queue.len();
+        let mut tray = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(300.))
+            .gap(px(12.))
+            .p(px(16.))
+            .rounded(px(ui::CARD_RADIUS))
+            .border_1()
+            .border_color(color(ui::BORDER))
+            .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .items_center()
+                    .justify_between()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Queue"))
+                    .child(ui::caption(count.to_string())),
+            );
+        if self.queue.is_empty() {
+            tray = tray.child(
+                div()
+                    .px(px(8.))
+                    .py(px(24.))
+                    .rounded(px(ui::CONTROL_RADIUS))
+                    .bg(color(ui::SUBTLE))
+                    .text_size(px(13.))
+                    .text_color(color(ui::MUTED))
+                    .text_center()
+                    .child("Tick items to queue them"),
+            );
+        } else {
+            tray = tray.child(
+                div()
+                    .id("queue-items")
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .children(self.queue.iter().map(|item| {
+                        let id = item.id;
+                        let source = &item.entry.source;
+                        let name = source
+                            .file_name()
+                            .unwrap_or(source.as_os_str())
+                            .to_string_lossy()
+                            .into_owned();
+                        let remove = ui::with_tooltip(
+                            ui::row_icon_button(("remove-queued", id as u64), IconName::Close)
+                                .size(px(24.)),
+                            "Remove from queue",
+                        );
+                        let remove = if self.busy {
+                            remove.opacity(0.45)
+                        } else {
+                            remove.on_click(cx.listener(move |workspace, _, _, cx| {
+                                workspace.remove_cleanup(vec![id], cx)
+                            }))
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .text_size(px(13.))
+                            .child(ui::with_tooltip(
+                                div()
+                                    .id(("queued-name", id as u64))
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .text_ellipsis()
+                                    .whitespace_nowrap()
+                                    .overflow_hidden()
+                                    .child(name),
+                                source.display().to_string(),
+                            ))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(color(ui::MUTED))
+                                    .child(format_bytes(item.entry.proof.logical_bytes)),
+                            )
+                            .child(remove)
+                    })),
+            );
+        }
+        tray = tray.child(
+            div()
+                .flex()
+                .items_end()
+                .justify_between()
+                .pt(px(12.))
+                .border_t_1()
+                .border_color(color(ui::BORDER))
+                .child(ui::caption("Frees").pb(px(4.)))
+                .child(
+                    div()
+                        .text_size(px(24.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(color(ui::ACCENT_TEXT))
+                        .child(format_bytes(bytes)),
+                ),
+        );
+        let can_move = !self.busy && !locked && !self.queue.is_empty() && NativeTrash::supported();
+        if self.confirm {
+            tray = tray.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .p(px(12.))
+                    .rounded(px(ui::CONTROL_RADIUS))
+                    .bg(color(ui::SUBTLE))
+                    .text_size(px(13.))
                     .child(
-                        Button::new("previous-recovery")
-                            .small()
-                            .label("Previous")
-                            .disabled(self.busy || self.history_offset == 0)
-                            .on_click(cx.listener(move |w, _, _, cx| w.cleanup.load(previous, cx))),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(format!(
+                                "Move {} to Trash?",
+                                super::scan::count(count as u64, "item")
+                            ))
+                            .child(ui::info_hint(
+                                "move-why",
+                                "Each item is checked again first; anything that changed since the scan stays put. Kept copies stay in place. Close apps using these files.",
+                            )),
                     )
                     .child(
-                        Button::new("next-recovery")
-                            .small()
-                            .label("Next")
-                            .disabled(self.busy || !self.has_next)
-                            .on_click(cx.listener(move |w, _, _, cx| w.cleanup.load(next, cx))),
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child({
+                                let button = ui::button("confirm-cleanup", "Move", Variant::Primary, can_move, true).flex_1();
+                                if can_move {
+                                    button.on_click(cx.listener(|workspace, _, _, cx| workspace.execute_cleanup(cx)))
+                                } else {
+                                    button
+                                }
+                            })
+                            .child(
+                                ui::button("cancel-confirm-cleanup", "Cancel", Variant::Ghost, true, true)
+                                    .flex_1()
+                                    .on_click(cx.listener(|workspace, _, _, cx| {
+                                        workspace.cleanup.confirm = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        } else {
+            let button = ui::rainbow_button(
+                "review-cleanup-confirmation",
+                "Move to Trash…",
+                can_move,
+                false,
+            )
+            .w_full()
+            .py(px(10.));
+            let button = if can_move {
+                button.on_click(cx.listener(|workspace, _, _, cx| {
+                    workspace.cleanup.confirm = true;
+                    cx.notify();
+                }))
+            } else if locked {
+                ui::with_tooltip(button, "Wait for the scan or analysis to finish")
+            } else {
+                button
+            };
+            tray = tray.child(ui::rainbow_ring(ui::CONTROL_RADIUS, button).w_full());
+        }
+        if let Some(cancel) = &self.cancel {
+            let cancel = Arc::clone(cancel);
+            tray = tray.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(ui::caption("Working…").flex_1())
+                    .child(
+                        ui::button("cancel-cleanup", "Stop", Variant::Quiet, true, true).on_click(
+                            cx.listener(move |workspace, _, _, cx| {
+                                cancel.store(true, Ordering::Relaxed);
+                                workspace.cleanup.status = Some(
+                                    "Stopping after the current item; it will be recorded.".into(),
+                                );
+                                cx.notify();
+                            }),
+                        ),
                     ),
             );
         }
-        page
+        tray.children(self.status.clone().map(ui::caption))
+            .child(ui::caption("Restore anytime from History").text_center())
+    }
+
+    /// The right side of a History row for a moved item: its outcome, or Restore.
+    pub(super) fn recovery_actions(
+        &self,
+        item: &CleanupItem,
+        locked: bool,
+        cx: &Context<Workspace>,
+    ) -> Div {
+        let id = item.id;
+        let enabled = !self.busy && !locked;
+        let actions = div().flex().flex_none().items_center().gap(px(6.));
+        let chip = |label: &'static str, tone: Tone| {
+            let tip = if item.message.is_empty() {
+                item.state.label().to_string()
+            } else {
+                item.message.clone()
+            };
+            ui::with_tooltip(
+                div()
+                    .id(("recovery-state", id as u64))
+                    .child(ui::tone_chip(label, tone)),
+                tip,
+            )
+        };
+        match item.state {
+            CleanupState::Restored => actions.child(chip("Restored", Tone::Safe)),
+            CleanupState::Recovered => actions.child(chip("Verified in place", Tone::Neutral)),
+            CleanupState::Removed => actions.child(chip("Unqueued", Tone::Neutral)),
+            CleanupState::Failed => actions.child(chip("Not moved", Tone::Danger)),
+            CleanupState::Queued | CleanupState::Moving | CleanupState::Restoring => {
+                actions.child(chip("In progress", Tone::Check))
+            }
+            CleanupState::Trashed | CleanupState::Attention => {
+                let mut actions = if item.state == CleanupState::Attention {
+                    actions.child(chip("Needs inspection", Tone::Check))
+                } else {
+                    actions
+                };
+                let verify = ui::with_tooltip(
+                    ui::button(
+                        ("reconcile-cleanup", id as u64),
+                        "Verify",
+                        Variant::Quiet,
+                        enabled,
+                        true,
+                    ),
+                    "Check whether the original is back in place, for example after restoring it from the Trash yourself",
+                );
+                actions = actions.child(if enabled {
+                    verify.on_click(
+                        cx.listener(move |workspace, _, _, cx| workspace.reconcile_cleanup(id, cx)),
+                    )
+                } else {
+                    verify
+                });
+                if item.receipt.is_none() {
+                    return actions;
+                }
+                if self.restore_confirm == Some(id) {
+                    let restore = ui::with_tooltip(
+                        ui::button(
+                            ("restore-cleanup", id as u64),
+                            "Restore to original place",
+                            Variant::Primary,
+                            enabled,
+                            true,
+                        ),
+                        format!(
+                            "Back to {}. An existing file there is never overwritten.",
+                            item.entry.source.display()
+                        ),
+                    );
+                    actions
+                        .child(if enabled {
+                            restore.on_click(cx.listener(move |workspace, _, _, cx| {
+                                workspace.restore_cleanup(id, cx)
+                            }))
+                        } else {
+                            restore
+                        })
+                        .child(
+                            ui::button(
+                                ("cancel-restore", id as u64),
+                                "Cancel",
+                                Variant::Ghost,
+                                true,
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |workspace, _, _, cx| {
+                                    workspace.cleanup.restore_confirm = None;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                } else {
+                    let restore = ui::button(
+                        ("review-restore", id as u64),
+                        "Restore",
+                        Variant::Ghost,
+                        enabled,
+                        true,
+                    );
+                    actions.child(if enabled {
+                        restore.on_click(cx.listener(move |workspace, _, _, cx| {
+                            workspace.cleanup.restore_confirm = Some(id);
+                            cx.notify();
+                        }))
+                    } else {
+                        restore
+                    })
+                }
+            }
+        }
     }
 }
 
 impl Workspace {
+    /// Checks each `(source, keeper)` against the saved scan and adds it to the queue.
+    /// Nothing moves; items that fail their checks are reported and left out.
     pub(super) fn queue_cleanup(
         &mut self,
         scan: SavedScan,
-        source: PathBuf,
-        keeper: Option<PathBuf>,
+        items: Vec<(PathBuf, Option<PathBuf>)>,
         cx: &mut Context<Self>,
     ) {
-        if self.cleanup.busy
+        if items.is_empty()
+            || self.cleanup.busy
             || self.scan.active.is_some()
             || self.scan.choosing_folder
             || self.exclusion_settings_busy()
@@ -225,34 +449,46 @@ impl Workspace {
         }
         self.cleanup.busy = true;
         self.cleanup.confirm = false;
-        self.review.queue_note = Some("Checking the item before queueing…".into());
+        self.cleanup.status = Some("Checking before queueing…".into());
         let cancel = Arc::new(AtomicBool::new(false));
         self.cleanup.cancel = Some(cancel.clone());
         self.cleanup.request = Some(cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_spawn(async move {
                     let mut store = storage::open()?;
-                    let entry = job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)?;
-                    cleanup_engine::cancelled(&cancel)?;
-                    store.cleanup_session()?.enqueue(&entry)?;
-                    Ok::<_, std::io::Error>(
-                        "Added to the review queue. No file was moved.".to_string(),
-                    )
+                    let total = items.len();
+                    let mut refused = Vec::new();
+                    for (source, keeper) in items {
+                        cleanup_engine::cancelled(&cancel)?;
+                        let queued =
+                            job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
+                                .and_then(|entry| {
+                                    cleanup_engine::cancelled(&cancel)?;
+                                    store.cleanup_session()?.enqueue(&entry)
+                                });
+                        if let Err(error) = queued {
+                            refused.push(error.to_string());
+                        }
+                    }
+                    Ok::<_, std::io::Error>(match refused.first() {
+                        None => format!(
+                            "Queued {}. Nothing has moved.",
+                            super::scan::count(total as u64, "item")
+                        ),
+                        Some(first) => format!(
+                            "Queued {} of {total}. Not queued: {first}",
+                            total - refused.len()
+                        ),
+                    })
                 })
                 .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.review.queue_note = Some(match &result {
-                    Ok(message) => message.clone(),
-                    Err(error) => format!("Not queued: {error}"),
-                });
-                workspace.finish_cleanup(result, cx);
-            });
+            let _ = workspace.update(cx, |workspace, cx| workspace.finish_cleanup(result, cx));
         }));
         cx.notify();
     }
 
-    fn remove_cleanup(&mut self, id: i64, cx: &mut Context<Self>) {
-        if self.cleanup.busy {
+    pub(super) fn remove_cleanup(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        if self.cleanup.busy || ids.is_empty() {
             return;
         }
         self.cleanup.busy = true;
@@ -260,8 +496,12 @@ impl Workspace {
         self.cleanup.request = Some(cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_spawn(async move {
-                    storage::open()?.cleanup_session()?.remove(id)?;
-                    Ok::<_, std::io::Error>("Removed from queue; source unchanged.".into())
+                    let mut store = storage::open()?;
+                    let mut session = store.cleanup_session()?;
+                    for id in ids {
+                        session.remove(id)?;
+                    }
+                    Ok::<_, std::io::Error>("Removed from the queue; nothing moved.".into())
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| workspace.finish_cleanup(result, cx));

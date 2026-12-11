@@ -1,104 +1,87 @@
-//! Space Map: a saved scan's folders by size, as a WizTree-style list and a treemap.
+//! Space Map: a saved scan's folders by size, drawn as a deep treemap with breadcrumbs,
+//! plus the capacity header's numbers and the details panel's folder facts.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    input::{Input, InputEvent, InputState},
-};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, MouseMoveEvent, ParentElement as _, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, div, img, px, relative, uniform_list,
+    AnyElement, AppContext as _, ClickEvent, Context, Div, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseMoveEvent, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, div, img, px, relative,
 };
 use scan_engine::{VolumeSpace, volume_space};
 use scan_store::{FolderEntry, FolderSummary, SavedScan, SpaceNode};
 
 use super::theme::{on_type_color, type_color};
-use super::{Workspace, open_file, scan::format_bytes, storage};
+use super::ui::{self, Variant, color};
+use super::{Workspace, scan::format_bytes, storage};
 
 mod deep;
 
-/// One size-list row. Rows share a height so the list can virtualize: a folder can hold
-/// tens of thousands of direct entries, and only the visible ones are laid out.
-const ROW_HEIGHT: f32 = 30.0;
-/// The size list never shrinks below this; the page scrolls instead.
-const MIN_LIST_HEIGHT: f32 = 320.0;
-/// Treemap blocks for one folder; smaller entries fold into the list only.
+/// Treemap blocks for one folder before the deep tree loads.
 const MAX_BLOCKS: usize = 60;
-const TREEMAP_WIDTH: f32 = 440.0;
-/// The page treemap's element id; the footer's mini-map has its own.
+/// The page treemap's element id.
 const MAP_ID: &str = "space-map-block";
-const TREEMAP_HEIGHT: f32 = 320.0;
+const TREEMAP_HEIGHT: f32 = 360.0;
+/// Lays out the quick treemap for this width; it stretches to the card.
+const QUICK_LAYOUT_WIDTH: f32 = 900.0;
 /// The deep treemap's size floor: entries under this share of the folder fold into their
 /// parent. At 1/50,000 a kept entry still covers about 10 px² of a 700 × 700 map.
 const TREE_DETAIL: u64 = 50_000;
+/// Segments in the capacity bar: the scan root's largest entries.
+const CAPACITY_SEGMENTS: usize = 7;
+
+/// What the details panel shows when no file is picked in the table: the box picked in
+/// the treemap, or the open folder.
+pub(super) struct FolderFocus {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_folder: bool,
+    pub logical_bytes: u64,
+    pub files: u64,
+    /// The scan root can't be moved to Trash.
+    pub is_root: bool,
+}
 
 #[derive(Default)]
 pub(super) struct SpaceMap {
     scan: Option<SavedScan>,
     pub(super) folder: PathBuf,
     pub(super) summary: Option<FolderSummary>,
-    /// Position in `summary.entries` shown in the inspector.
+    /// Position in `summary.entries` picked in the treemap.
     selected: Option<usize>,
     loading: bool,
     error: Option<String>,
     request: Option<Task<()>>,
-    /// Logical bytes by last-modified year for the whole scan, for the Amber Deck footer.
-    pub(super) years: Vec<(i32, u64)>,
-    years_request: Option<Task<()>>,
-    /// The scan volume's capacity and free space, for the footer's disk meter.
+    disk_request: Option<Task<()>>,
+    /// The scan volume's capacity and free space, for the capacity header.
     disk: Option<VolumeSpace>,
+    /// The scan root's largest entries, for the capacity bar.
+    root_entries: Vec<(String, u64)>,
     /// Everything beneath `folder` for the deep treemap; until it loads, the map shows
     /// `summary`'s top level.
     tree: Option<Rc<SpaceNode>>,
     tree_request: Option<Task<()>>,
     layouts: deep::LayoutCache,
-    /// The deep treemap box under the mouse, by map id and tile.
-    hovered: Option<(&'static str, u32)>,
-    /// Name search: filters the size list and lights up matching treemap boxes at every
-    /// depth. It stays while you open folders.
-    search: Option<Entity<InputState>>,
-    /// The search text, lowercase and trimmed.
+    /// The deep treemap box under the mouse.
+    hovered: Option<u32>,
+    /// The top-bar search, lowercase and trimmed; it lights up matching boxes at every
+    /// depth and stays while you open folders.
     query: String,
-    _search_changes: Option<Subscription>,
 }
 
 impl SpaceMap {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find by name"));
-        let changes = cx.subscribe(&search, |workspace, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
-                workspace.space_map.query = input.read(cx).value().trim().to_lowercase();
-                cx.notify();
-            }
-        });
-        Self {
-            search: Some(search),
-            _search_changes: Some(changes),
-            ..Self::default()
-        }
+    pub(super) fn new(_: &mut Window, _: &mut Context<Workspace>) -> Self {
+        Self::default()
     }
 
-    /// Searches as if `query` were typed, for the UI smoke run.
-    #[cfg(feature = "ui-smoke")]
+    /// Lights up boxes whose names contain `query`.
     pub(super) fn search_for(&mut self, query: &str) {
         self.query = query.to_lowercase();
-    }
-
-    fn matches(&self, entry: &FolderEntry) -> bool {
-        self.query.is_empty()
-            || entry
-                .name
-                .to_string_lossy()
-                .to_lowercase()
-                .contains(&self.query)
     }
 
     /// Shows `scan` from its root, or keeps the current folder when it is already open.
@@ -106,7 +89,8 @@ impl SpaceMap {
         let same_scan = self.scan.as_ref().map(|scan| scan.id) == scan.as_ref().map(|scan| scan.id);
         self.scan = scan;
         if !same_scan {
-            self.load_years(cx);
+            self.root_entries.clear();
+            self.load_disk(cx);
         }
         match &self.scan {
             Some(scan) if !same_scan || self.summary.is_none() => {
@@ -128,33 +112,38 @@ impl SpaceMap {
         self.scan.as_ref().map(|scan| scan.id)
     }
 
-    /// Loads the footer's whole-scan data: size by year and the volume's free space.
-    fn load_years(&mut self, cx: &mut Context<Workspace>) {
-        self.years.clear();
+    pub(super) fn disk(&self) -> Option<VolumeSpace> {
+        self.disk
+    }
+
+    pub(super) fn root_entries(&self) -> &[(String, u64)] {
+        &self.root_entries
+    }
+
+    /// The open folder's name, for the Files card's scope control.
+    pub(super) fn folder_name(&self) -> Option<String> {
+        self.scan.as_ref()?;
+        Some(display_name(&self.folder))
+    }
+
+    /// Loads the scan volume's capacity and free space, off the UI thread.
+    fn load_disk(&mut self, cx: &mut Context<Workspace>) {
         self.disk = None;
         let Some(scan) = &self.scan else {
-            self.years_request = None;
+            self.disk_request = None;
             return;
         };
         let scan_id = scan.id;
         let root = scan.root.clone();
-        self.years_request = Some(cx.spawn(async move |workspace, cx| {
-            let (years, disk) = cx
-                .background_spawn(async move {
-                    let years = storage::open()
-                        .and_then(|store| store.modified_years(scan_id).map_err(io::Error::other));
-                    (years, volume_space(&root).ok())
-                })
+        self.disk_request = Some(cx.spawn(async move |workspace, cx| {
+            let disk = cx
+                .background_spawn(async move { volume_space(&root).ok() })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 if workspace.space_map.scan_id() != Some(scan_id) {
                     return;
                 }
                 workspace.space_map.disk = disk;
-                match years {
-                    Ok(years) => workspace.space_map.years = years,
-                    Err(error) => log::warn!("Could not total modified years: {error}"),
-                }
                 cx.notify();
             });
         }));
@@ -165,6 +154,7 @@ impl SpaceMap {
             return;
         };
         let scan_id = scan.id;
+        let is_root = folder == scan.root;
         self.folder = folder.clone();
         self.summary = None;
         self.tree = None;
@@ -190,11 +180,21 @@ impl SpaceMap {
                 map.loading = false;
                 match result {
                     Ok(summary) => {
+                        if is_root {
+                            map.root_entries = summary
+                                .entries
+                                .iter()
+                                .take(CAPACITY_SEGMENTS)
+                                .map(|entry| (entry_label(entry), entry.logical_bytes))
+                                .collect();
+                        }
                         map.summary = Some(summary);
                         map.load_tree(cx);
                     }
                     Err(error) => map.error = Some(format!("Could not total folders: {error}")),
                 }
+                // The Files card follows the map when scoped to its folder.
+                workspace.results.follow_folder(&folder, cx);
                 cx.notify();
             });
         }));
@@ -231,8 +231,8 @@ impl SpaceMap {
         }));
     }
 
-    /// A click in the deep treemap: a top-level file shows in the inspector; anything else
-    /// opens the deepest folder holding it.
+    /// A click in the deep treemap: a top-level file shows in the details panel; anything
+    /// else opens the deepest folder holding it.
     fn open_hit(&mut self, hit: deep::Hit, cx: &mut Context<Workspace>) {
         let folder = if hit.is_folder {
             hit.path.as_path()
@@ -256,7 +256,7 @@ impl SpaceMap {
         }
     }
 
-    /// Opens a folder entry, or shows a file entry in the inspector.
+    /// Opens a folder entry, or shows a file entry in the details panel.
     pub(super) fn choose(&mut self, index: usize, cx: &mut Context<Workspace>) {
         let Some(entry) = self
             .summary
@@ -274,521 +274,59 @@ impl SpaceMap {
         }
     }
 
-    /// The whole page: size list beside the treemap and inspector.
-    pub(super) fn render(&self, cx: &Context<Workspace>) -> Stateful<Div> {
-        let (page, loaded) = self.frame(cx);
-        let Some((scan, summary)) = loaded else {
-            return page;
-        };
-        // The list and the treemap column each scroll inside the row; the page scrolls when
-        // the window is too short for the row's minimum height.
-        page.child(
-            div()
-                .flex()
-                .gap_4()
-                .flex_1()
-                .min_h(px(MIN_LIST_HEIGHT))
-                .child(self.size_list(summary, cx))
-                .child(
-                    div()
-                        .id("space-map-side")
-                        .flex()
-                        .flex_none()
-                        .overflow_y_scroll()
-                        .flex_col()
-                        .gap_3()
-                        .w(px(TREEMAP_WIDTH))
-                        .child(self.treemap(
-                            MAP_ID,
-                            summary,
-                            TREEMAP_WIDTH,
-                            Some(TREEMAP_HEIGHT),
-                            cx,
-                        ))
-                        .child(self.inspector(scan, summary, cx)),
-                ),
+    /// The picked box or the open folder, for the details panel.
+    pub(super) fn focus(&self) -> Option<FolderFocus> {
+        let scan = self.scan.as_ref()?;
+        let summary = self.summary.as_ref()?;
+        Some(
+            match self.selected.and_then(|index| summary.entries.get(index)) {
+                Some(entry) => FolderFocus {
+                    name: entry_label(entry),
+                    path: self.folder.join(&entry.name),
+                    is_folder: entry.is_folder,
+                    logical_bytes: entry.logical_bytes,
+                    files: entry.files,
+                    is_root: false,
+                },
+                None => FolderFocus {
+                    name: display_name(&self.folder),
+                    path: self.folder.clone(),
+                    is_folder: true,
+                    logical_bytes: summary.logical_bytes,
+                    files: summary.files,
+                    is_root: self.folder == scan.root,
+                },
+            },
         )
     }
 
-    /// Treemap and inspector only, for Amber Deck's left panel.
-    pub(super) fn render_map(&self, cx: &Context<Workspace>) -> Stateful<Div> {
-        let (page, loaded) = self.frame(cx);
-        let Some((scan, summary)) = loaded else {
-            return page;
-        };
-        page.child(self.treemap(MAP_ID, summary, TREEMAP_WIDTH, Some(TREEMAP_HEIGHT), cx))
-            .child(self.inspector(scan, summary, cx))
-    }
-
-    /// The size list only, for Amber Deck's right panel.
-    pub(super) fn render_tree(&self, cx: &Context<Workspace>) -> Stateful<Div> {
-        let (page, loaded) = self.frame(cx);
-        let Some((_, summary)) = loaded else {
-            return page;
-        };
-        page.child(self.size_list(summary, cx))
-    }
-
-    /// Amber Deck's footer, after the design: a transport row (logical size up to and after
-    /// the selection, the cleanup queue, disk use), graphs that grow and shrink with the
-    /// footer when its divider is dragged, and a caption naming the selection.
-    pub(super) fn footer(&self, queue: (usize, u64), cx: &Context<Workspace>) -> Div {
-        let theme = cx.theme();
-        let summary = self
-            .summary
-            .as_ref()
-            .filter(|summary| !summary.entries.is_empty());
-        let caption = match (summary, self.selected) {
-            (Some(summary), Some(index)) => {
-                let entry = &summary.entries[index];
-                format!(
-                    "{} · {} · {} files",
-                    self.folder.join(&entry.name).display(),
-                    format_bytes(entry.logical_bytes),
-                    entry.files
-                )
-            }
-            (Some(summary), None) => format!(
-                "{} · {} · {} files",
-                self.folder.display(),
-                format_bytes(summary.logical_bytes),
-                summary.files
-            ),
-            _ if self.scan.is_none() => "No scan open. Choose a folder to scan.".into(),
-            _ => "Totalling folders…".into(),
-        };
-        let label = |text: &'static str| {
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .text_ellipsis()
-                .child(text)
-        };
-        let separator = || div().w(px(1.0)).h(px(20.0)).bg(theme.border);
-
-        // Transport. With a file selected: this folder's entries played largest first up to
-        // it. Otherwise: how much of the whole scan the open folder holds.
-        let (played, total) = match (summary, self.selected) {
-            (Some(summary), Some(index)) => (
-                summary.entries[..=index]
-                    .iter()
-                    .map(|entry| entry.logical_bytes)
-                    .sum(),
-                summary.logical_bytes,
-            ),
-            (Some(summary), None) => (
-                summary.logical_bytes,
-                self.scan
-                    .as_ref()
-                    .map_or(summary.logical_bytes, |scan| scan.progress.logical_bytes),
-            ),
-            _ => (0, 0),
-        };
-        let position = fraction(played, total);
-        let progress = div()
-            .relative()
-            .flex_1()
-            .min_w(px(120.0))
-            .h(px(6.0))
-            .rounded(px(3.0))
-            .bg(theme.border)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h_full()
-                    .w(relative(position))
-                    .bg(theme.primary),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(-4.0))
-                    .left(relative(position))
-                    .w(px(2.0))
-                    .h(px(14.0))
-                    .bg(theme.foreground),
-            );
-        let disk = self.disk.map(|disk| {
-            let used = 1.0 - fraction(disk.available_bytes, disk.capacity_bytes);
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(Icon::new(IconName::HardDrive).small())
-                .child(
-                    div()
-                        .w(px(90.0))
-                        .h(px(4.0))
-                        .bg(theme.muted)
-                        .child(div().h_full().w(relative(used)).bg(theme.primary)),
-                )
-                .child(format!(
-                    "{:.0}% used · {} free",
-                    used * 100.0,
-                    format_bytes(disk.available_bytes)
-                ))
-        });
-        let transport = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .child(div().w(px(76.0)).child(format_bytes(played)))
-            .child(progress)
-            .child(
-                div()
-                    .w(px(76.0))
-                    .text_right()
-                    .child(match total.saturating_sub(played) {
-                        0 => format_bytes(0),
-                        left => format!("-{}", format_bytes(left)),
-                    }),
-            )
-            .child(separator())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .font_semibold()
-                    .text_color(theme.primary)
-                    .child(Icon::new(IconName::Inbox).small())
-                    .child(format!(
-                        "Queue · {} · {}",
-                        super::scan::count(queue.0 as u64, "item"),
-                        format_bytes(queue.1)
-                    )),
-            )
-            .children(disk.map(|disk| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(separator())
-                    .child(disk)
-            }));
-
-        // Size by last-modified year: bar heights are fractions of the graph area.
-        let largest_year = self
-            .years
-            .iter()
-            .map(|(_, bytes)| *bytes)
-            .max()
-            .unwrap_or(1);
-        let shown_years = active_years(&self.years);
-        let mut year_bars = div().flex().items_end().gap_1().flex_1().min_h(px(0.0));
-        let mut year_labels = div().flex().gap_1();
-        for (year, bytes) in &shown_years {
-            year_bars = year_bars.child(
-                div()
-                    .flex_1()
-                    .max_w(px(44.0))
-                    .h(relative(fraction(*bytes, largest_year).max(0.03)))
-                    .bg(theme.primary),
-            );
-            year_labels = year_labels.child(
-                div()
-                    .flex_1()
-                    .max_w(px(44.0))
-                    .text_xs()
-                    .text_center()
-                    .text_color(theme.muted_foreground)
-                    .child(year.to_string()),
-            );
-        }
-
-        // File types in this folder.
-        let mut types = div()
+    /// The treemap card: breadcrumbs and Up over the map, or a one-line state.
+    pub(super) fn card(&self, cx: &Context<Workspace>) -> Div {
+        let card = ui::card()
             .flex()
             .flex_col()
-            .gap_1()
-            .flex_1()
-            .min_h(px(0.0))
-            .overflow_hidden();
-        if let Some(summary) = summary {
-            let largest = summary.types.first().map_or(1, |total| total.logical_bytes);
-            for total in summary.types.iter().take(6) {
-                types = types.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .child(
-                            div()
-                                .size(px(8.0))
-                                .flex_none()
-                                .bg(type_color(total.file_type)),
-                        )
-                        .child(div().w(px(96.0)).text_ellipsis().child(total.file_type))
-                        .child(
-                            div().flex_1().h(px(6.0)).bg(theme.muted).child(
-                                div()
-                                    .h_full()
-                                    .w(relative(fraction(total.logical_bytes, largest)))
-                                    .bg(type_color(total.file_type)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .w(px(64.0))
-                                .text_right()
-                                .text_color(theme.muted_foreground)
-                                .child(format_bytes(total.logical_bytes)),
-                        ),
-                );
-            }
-        }
-
-        // The design's waveform: entries by size, centred, played up to the selection.
-        let mut wave = div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .flex_1()
-            .min_h(px(0.0));
-        if let Some(summary) = summary {
-            let largest = summary.entries[0].logical_bytes.max(1);
-            for (index, entry) in summary.entries.iter().take(MAX_BLOCKS).enumerate() {
-                let played = self.selected.is_some_and(|selected| index <= selected);
-                wave = wave.child(
-                    div()
-                        .id(("space-map-strip", index))
-                        .flex_1()
-                        .min_w(px(3.0))
-                        .h(relative(fraction(entry.logical_bytes, largest).max(0.06)))
-                        .rounded(px(1.0))
-                        .bg(if self.selected == Some(index) {
-                            theme.foreground
-                        } else {
-                            theme.primary
-                        })
-                        .opacity(if played || self.selected.is_none() {
-                            1.0
-                        } else {
-                            0.4
-                        })
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |workspace, _, _, cx| {
-                            workspace.space_map.choose(index, cx);
-                        })),
-                );
-            }
-        }
-
-        let column = |width: Option<f32>| {
-            let column = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_h(px(0.0))
-                .min_w(px(0.0));
-            match width {
-                Some(width) => column.w(px(width)).flex_shrink_0(),
-                None => column.flex_1(),
-            }
-        };
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_hidden()
-            .border_t_1()
-            .border_color(theme.border)
-            .bg(theme.title_bar)
-            .child(transport)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .gap_4()
-                    .px_3()
-                    .py_2()
-                    .child(
-                        column(Some(250.0))
-                            .child(label("Size by last-modified year (UTC)"))
-                            .child(year_bars)
-                            .child(year_labels),
-                    )
-                    .child(
-                        column(Some(240.0))
-                            .child(label("Types in this folder"))
-                            .child(types),
-                    )
-                    .child(
-                        column(None)
-                            .child(label(
-                                "Entries by size · played up to the selection · click to open",
-                            ))
-                            .child(wave),
-                    )
-                    .when_some(summary, |row, summary| {
-                        row.child(
-                            div()
-                                .w(px(170.0))
-                                .h_full()
-                                .flex_shrink_0()
-                                .border_2()
-                                .border_color(theme.primary)
-                                .child(self.treemap(
-                                    "space-map-mini-block",
-                                    summary,
-                                    170.0,
-                                    None,
-                                    cx,
-                                )),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_center()
-                    .line_clamp(1)
-                    .child(caption),
-            )
-    }
-
-    /// The header, breadcrumbs and loading state every Space Map view shares, plus the scan
-    /// and folder totals once they are loaded and non-empty.
-    fn frame(
-        &self,
-        cx: &Context<Workspace>,
-    ) -> (Stateful<Div>, Option<(&SavedScan, &FolderSummary)>) {
-        let muted = cx.theme().muted_foreground;
-        let at_root = self
-            .scan
-            .as_ref()
-            .is_none_or(|scan| self.folder == scan.root);
-        // The page scrolls, so the inspector and controls stay reachable in a short window.
-        let page = div()
-            .id("space-map-page")
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_3()
-            .p_6()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_xl().font_semibold().child("Space Map"))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                Button::new("space-map-up")
-                                    .small()
-                                    .label("Up one folder")
-                                    .disabled(self.loading || at_root)
-                                    .on_click(cx.listener(|workspace, _, _, cx| {
-                                        let map = &mut workspace.space_map;
-                                        if let Some(parent) = map.folder.parent() {
-                                            let parent = parent.to_path_buf();
-                                            map.open_folder(parent, cx);
-                                        }
-                                    })),
-                            )
-                            .child(
-                                Button::new("space-map-refresh")
-                                    .small()
-                                    .label("Refresh")
-                                    .disabled(self.loading || self.scan.is_none())
-                                    .on_click(cx.listener(|workspace, _, _, cx| {
-                                        let folder = workspace.space_map.folder.clone();
-                                        workspace.space_map.open_folder(folder, cx);
-                                    })),
-                            ),
-                    ),
-            );
+            .gap(px(10.))
+            .p(px(12.))
+            .min_w(px(0.));
         let Some(scan) = &self.scan else {
-            let hint = div().text_sm().text_color(muted).child(
-                "Run a scan, or open one from Scan History, to see which folders use the most space.",
-            );
-            return (page.child(hint), None);
+            return card.child(muted_line("No scan yet. Choose a folder and scan it."));
         };
-
-        let page = page
-            .child(self.breadcrumbs(scan, cx))
-            .children(self.search_row(cx))
-            .child(div().text_sm().text_color(muted).child(
-                "Logical sizes from the saved scan, not a live view. Nothing here moves files: \
-                 use Review and Cleanup Queue for that.",
-            ));
-        let status = |text: String, color| div().text_sm().text_color(color).child(text);
+        let card = card.child(self.breadcrumbs(scan, cx));
         if self.loading {
-            return (page.child(status("Totalling folders…".into(), muted)), None);
+            return card.child(muted_line("Totalling folders…"));
         }
         if let Some(error) = &self.error {
-            return (page.child(status(error.clone(), cx.theme().danger)), None);
+            return card.child(super::results::error_text(error.clone()));
         }
         match &self.summary {
-            Some(summary) if !summary.entries.is_empty() => (page, Some((scan, summary))),
-            Some(_) => (
-                page.child(status("No indexed files in this folder.".into(), muted)),
-                None,
-            ),
-            None => (page, None),
+            Some(summary) if !summary.entries.is_empty() => card.child(self.treemap(summary, cx)),
+            Some(_) => card.child(muted_line("No indexed files in this folder.")),
+            None => card,
         }
     }
 
-    /// The name search and, while searching, how many entries match here and in the map.
-    fn search_row(&self, cx: &Context<Workspace>) -> Option<Div> {
-        let search = self.search.as_ref()?;
-        let muted = cx.theme().muted_foreground;
-        let status = self
-            .summary
-            .as_ref()
-            .filter(|_| !self.query.is_empty())
-            .map(|summary| {
-                let here = summary
-                    .entries
-                    .iter()
-                    .filter(|entry| self.matches(entry))
-                    .count();
-                let mut text = format!("{here} in this folder");
-                if let Some(boxes) = deep::match_count(&self.layouts, MAP_ID, &self.query) {
-                    let plural = if boxes == 1 { "" } else { "es" };
-                    text.push_str(&format!(" · {boxes} box{plural} in the map"));
-                }
-                text
-            });
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div().w(px(260.0)).child(
-                        Input::new(search)
-                            .small()
-                            .cleanable(true)
-                            .aria_label("Find by name in the Space Map"),
-                    ),
-                )
-                .children(status.map(|status| div().text_sm().text_color(muted).child(status))),
-        )
-    }
-
-    /// Drill-down path: the scan root, then each folder below it, separated by `›`.
-    /// The full path wraps underneath so long names stay readable.
+    /// The scan root, then each folder below it, each clickable, then Up on the right.
     fn breadcrumbs(&self, scan: &SavedScan, cx: &Context<Workspace>) -> Div {
-        let theme = cx.theme();
         let mut folders: Vec<&Path> = self
             .folder
             .ancestors()
@@ -796,287 +334,128 @@ impl SpaceMap {
             .collect();
         folders.reverse();
         let last = folders.len().saturating_sub(1);
-        let mut crumbs = div().flex().flex_wrap().items_center().gap_1();
+        let mut crumbs = div()
+            .flex()
+            .flex_wrap()
+            .flex_1()
+            .min_w(px(0.))
+            .items_center()
+            .gap(px(6.));
         for (position, folder) in folders.into_iter().enumerate() {
-            let label = folder.file_name().map_or_else(
-                || folder.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            );
-            let icon = if position == 0 {
-                IconName::HardDrive
-            } else {
-                IconName::Folder
-            };
             if position > 0 {
-                crumbs = crumbs.child(
-                    Icon::new(IconName::ChevronRight)
-                        .small()
-                        .text_color(theme.muted_foreground),
-                );
+                crumbs = crumbs.child("›");
             }
+            let label = display_name(folder);
             crumbs = crumbs.child(if position == last {
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(4.0))
-                    .bg(theme.secondary)
-                    .text_color(theme.primary)
-                    .font_semibold()
-                    .child(Icon::new(icon).small())
+                    .text_color(color(ui::INK))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(label)
                     .into_any_element()
             } else {
                 let target = folder.to_path_buf();
-                Button::new(("space-map-crumb", position))
-                    .small()
-                    .ghost()
-                    .icon(Icon::new(icon))
-                    .label(label)
-                    .disabled(self.loading)
+                div()
+                    .id(("space-map-crumb", position))
+                    .cursor_pointer()
+                    .hover(|crumb| crumb.text_color(color(ui::INK)))
+                    .child(label)
                     .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.results.clear_selection();
                         workspace.space_map.open_folder(target.clone(), cx);
                     }))
                     .into_any_element()
             });
         }
-        div().flex().flex_col().gap_1().child(crumbs).child(
-            div()
-                .text_xs()
-                .text_color(theme.muted_foreground)
-                .line_clamp(2)
-                .child(self.folder.display().to_string()),
-        )
-    }
-
-    fn size_list(&self, summary: &FolderSummary, cx: &Context<Workspace>) -> impl IntoElement {
-        let theme = cx.theme();
-        let header = div()
-            .flex()
-            .gap_3()
-            .px_3()
-            .py_1()
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(div().flex_1().child("Name"))
-            .child(div().w(px(90.0)).text_right().child("Size"))
-            .child(div().w(px(120.0)).child("% of folder"))
-            .child(div().w(px(64.0)).text_right().child("Files"))
-            .child(div().w(px(24.0)));
-        let visible: Vec<usize> = summary
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| self.matches(entry))
-            .map(|(index, _)| index)
-            .collect();
-        let rows = uniform_list(
-            "space-map-rows",
-            visible.len(),
-            cx.processor(move |workspace, range: std::ops::Range<usize>, _, cx| {
-                let map = &workspace.space_map;
-                let Some(summary) = &map.summary else {
-                    return Vec::new();
-                };
-                visible[range]
-                    .iter()
-                    .filter_map(|&index| map.size_row(summary, index, cx))
-                    .collect()
-            }),
-        )
-        .flex_1()
-        .w_full();
+        let found = (!self.query.is_empty())
+            .then(|| deep::match_count(&self.layouts, MAP_ID, &self.query))
+            .flatten()
+            .map(|boxes| {
+                let plural = if boxes == 1 { "" } else { "es" };
+                div()
+                    .text_xs()
+                    .child(format!("{boxes} matching box{plural}"))
+            });
+        let at_root = self.folder == scan.root;
+        let up = ui::button("space-map-up", "", Variant::Quiet, !at_root, true)
+            .px(px(8.))
+            .py(px(4.))
+            .child(Icon::new(IconName::ArrowUp).small())
+            .child("Up")
+            .when(!at_root, |up| {
+                up.on_click(cx.listener(|workspace, _, _, cx| {
+                    workspace.results.clear_selection();
+                    let map = &mut workspace.space_map;
+                    if let Some(parent) = map.folder.parent() {
+                        let parent = parent.to_path_buf();
+                        map.open_folder(parent, cx);
+                    }
+                }))
+            });
         div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(340.0))
-            .min_h(px(MIN_LIST_HEIGHT))
-            .text_sm()
-            .border_1()
-            .border_color(theme.border)
-            .child(header)
-            .child(rows)
-    }
-
-    /// The size-list row for `summary.entries[index]`, at the list's fixed row height.
-    fn size_row(
-        &self,
-        summary: &FolderSummary,
-        index: usize,
-        cx: &Context<Workspace>,
-    ) -> Option<AnyElement> {
-        let theme = cx.theme();
-        let entry = summary.entries.get(index)?;
-        let share = fraction(entry.logical_bytes, summary.logical_bytes);
-        let selected = self.selected == Some(index);
-        let name = entry.name.clone();
-        div()
-            .id(("space-map-row", index))
-            .w_full()
             .flex()
             .items_center()
-            .gap_3()
-            .px_3()
-            .h(px(ROW_HEIGHT))
-            .border_b_1()
-            .border_color(theme.border)
-            .cursor_pointer()
-            .when(selected, |row| row.bg(theme.list_active))
-            .hover(|row| row.bg(theme.list_hover))
-            .on_click(cx.listener(move |workspace, _, _, cx| {
-                workspace.space_map.choose(index, cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(
-                        img(crate::file_icons::icon_path(&entry.name, entry.is_folder))
-                            .size(px(16.0))
-                            .flex_none(),
-                    )
-                    // Without a zero minimum width a long name pushes into the Size column.
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .when(entry.is_folder, |name| name.font_semibold())
-                            .child(entry_label(entry)),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(90.0))
-                    .text_right()
-                    .child(format_bytes(entry.logical_bytes)),
-            )
-            .child(
-                div()
-                    .w(px(120.0))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(8.0))
-                            .bg(theme.muted)
-                            .child(div().h_full().w(relative(share)).bg(theme.primary)),
-                    )
-                    .child(
-                        div()
-                            .w(px(48.0))
-                            .text_right()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(format!("{:.1}%", share * 100.0)),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(64.0))
-                    .text_right()
-                    .text_color(theme.muted_foreground)
-                    .child(entry.files.to_string()),
-            )
-            .child(
-                Button::new(("space-map-trash", index))
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::Trash))
-                    .tooltip("Move to Trash")
-                    .on_click(cx.listener(move |workspace, _, _, cx| {
-                        cx.stop_propagation();
-                        if let Some(scan) = workspace.space_map.scan.clone() {
-                            let path = workspace.space_map.folder.join(&name);
-                            workspace.ask_trash(scan, path, cx);
-                        }
-                    })),
-            )
-            .into_any_element()
-            .into()
+            .gap(px(10.))
+            .text_size(px(13.))
+            .text_color(color(ui::MUTED))
+            .child(crumbs)
+            .children(found)
+            .child(up)
     }
 
-    /// A clickable treemap laid out for `width` × `height`; it stretches to its container's width.
-    /// `id` keeps block ids distinct when one window shows two treemaps.
-    fn treemap(
-        &self,
-        id: &'static str,
-        summary: &FolderSummary,
-        width: f32,
-        fixed_height: Option<f32>,
-        cx: &Context<Workspace>,
-    ) -> AnyElement {
+    /// The deep treemap once the tree loads; before then, the folder's top level.
+    fn treemap(&self, summary: &FolderSummary, cx: &Context<Workspace>) -> AnyElement {
         if let Some(tree) = &self.tree {
-            return self
-                .deep_treemap(id, tree.clone(), fixed_height, cx)
-                .into_any_element();
+            return self.deep_treemap(tree.clone(), cx).into_any_element();
         }
-        let theme = cx.theme();
         let entries = &summary.entries[..summary.entries.len().min(MAX_BLOCKS)];
         let sizes: Vec<u64> = entries.iter().map(|entry| entry.logical_bytes).collect();
-        // Without a fixed height the map fills its container; lay it out for a typical one.
-        let height = fixed_height.unwrap_or(width * 0.7);
-        // Boxes float on the app background, which also shows in the gaps between them.
-        let map = div()
+        let (width, height) = (QUICK_LAYOUT_WIDTH, TREEMAP_HEIGHT);
+        let mut map = div()
             .relative()
             .w_full()
-            .rounded(px(14.0))
-            .bg(theme.background)
+            .h(px(height))
+            .flex_none()
             .overflow_hidden();
-        let mut map = match fixed_height {
-            // Keep its height inside a crowded column instead of shrinking away.
-            Some(height) => map.h(px(height)).flex_shrink_0(),
-            None => map.h_full(),
-        };
         for block in treemap(&sizes, width / height) {
             let entry = &entries[block.index];
             let index = block.index;
             let (block_width, block_height) = (block.width * width, block.height * height);
-            let label = BoxLabel::fits(block_width, block_height);
             // Too small to see: leave the gap showing rather than draw a dot.
-            if block_width < 3.0 || block_height < 3.0 {
+            if block_width < 4.0 || block_height < 4.0 {
                 continue;
             }
-            let (box_width, box_height) = (block_width - 2.0 * GUTTER, block_height - 2.0 * GUTTER);
-            // A gutter around each box lets its shadow separate it from its neighbours.
+            let selected = self.selected == Some(index);
             map = map.child(
                 div()
-                    .id((id, index))
+                    .id(("space-map-quick", index))
                     .absolute()
                     .left(relative(block.x))
                     .top(relative(block.y))
                     .w(relative(block.width))
                     .h(relative(block.height))
-                    .p(px(GUTTER))
+                    .p(px(3.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.results.clear_selection();
                         workspace.space_map.choose(index, cx);
                     }))
                     .child(
                         div()
-                            .relative()
                             .size_full()
-                            .p(px(BOX_PADDING))
-                            .rounded(px(corner(box_width, box_height, 10.0)))
+                            .p(px(10.))
+                            .rounded(px(corner(block_width, block_height, 10.0)))
                             .overflow_hidden()
-                            .bg(box_fill(type_color(entry.main_type)))
-                            .shadow(box_shadow(
-                                4.0,
-                                (self.selected == Some(index)).then_some(theme.foreground),
-                            ))
-                            .text_xs()
+                            .border_1()
+                            .border_color(Hsla {
+                                a: 0.06,
+                                ..on_type_color()
+                            })
+                            .when(selected, |tile| {
+                                tile.border_2().border_color(color(ui::ACCENT_TEXT))
+                            })
+                            .bg(tint(type_color(entry.main_type), 0.7))
                             .text_color(on_type_color())
-                            .child(label.render(entry)),
+                            .child(BoxLabel::fits(block_width, block_height).render(entry)),
                     ),
             );
         }
@@ -1084,14 +463,7 @@ impl SpaceMap {
     }
 
     /// Every folder level of `tree` on one canvas. Hovering names the box under the mouse.
-    fn deep_treemap(
-        &self,
-        id: &'static str,
-        tree: Rc<SpaceNode>,
-        fixed_height: Option<f32>,
-        cx: &Context<Workspace>,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
+    fn deep_treemap(&self, tree: Rc<SpaceNode>, cx: &Context<Workspace>) -> impl IntoElement {
         let selected_child = self
             .selected
             .and_then(|index| self.summary.as_ref()?.entries.get(index))
@@ -1100,12 +472,9 @@ impl SpaceMap {
                     .iter()
                     .position(|child| child.name == entry.name)
             });
-        let hovered_tile = self
+        let caption = self
             .hovered
-            .filter(|(map, _)| *map == id)
-            .map(|(_, tile)| tile);
-        let caption = hovered_tile
-            .and_then(|tile| deep::hit(&self.layouts, id, tile))
+            .and_then(|tile| deep::hit(&self.layouts, MAP_ID, tile))
             .map(|hit| {
                 let name = match (hit.small_entries, hit.path.as_os_str().is_empty()) {
                     (true, true) => "Small files".to_owned(),
@@ -1114,31 +483,28 @@ impl SpaceMap {
                 };
                 format!("{name} · {}", format_bytes(hit.logical_bytes))
             });
-        let map = div()
-            .id(id)
+        div()
+            .id(MAP_ID)
             .relative()
             .w_full()
+            .h(px(TREEMAP_HEIGHT))
+            .flex_none()
             .overflow_hidden()
             .cursor_pointer()
             .child(deep::deep_canvas(
-                id,
+                MAP_ID,
                 tree,
                 self.layouts.clone(),
                 deep::Highlight {
                     selected_child,
-                    hovered_tile,
-                    ring: theme.foreground,
-                    small_entries: theme.muted,
-                    background: theme.background,
+                    hovered_tile: self.hovered,
                     query: self.query.clone(),
-                    found: theme.primary,
                 },
             ))
             .on_mouse_move(
                 cx.listener(move |workspace, event: &MouseMoveEvent, _, cx| {
                     let map = &mut workspace.space_map;
-                    let hovered =
-                        deep::tile_at(&map.layouts, id, event.position).map(|tile| (id, tile));
+                    let hovered = deep::tile_at(&map.layouts, MAP_ID, event.position);
                     if map.hovered != hovered {
                         map.hovered = hovered;
                         cx.notify();
@@ -1147,157 +513,57 @@ impl SpaceMap {
             )
             .on_hover(cx.listener(move |workspace, hovered: &bool, _, cx| {
                 let map = &mut workspace.space_map;
-                if !*hovered && map.hovered.is_some_and(|(map, _)| map == id) {
+                if !*hovered && map.hovered.is_some() {
                     map.hovered = None;
                     cx.notify();
                 }
             }))
             .on_click(cx.listener(move |workspace, event: &ClickEvent, _, cx| {
+                workspace.results.clear_selection();
                 let map = &mut workspace.space_map;
-                let hit = deep::tile_at(&map.layouts, id, event.position())
-                    .and_then(|tile| deep::hit(&map.layouts, id, tile));
+                let hit = deep::tile_at(&map.layouts, MAP_ID, event.position())
+                    .and_then(|tile| deep::hit(&map.layouts, MAP_ID, tile));
                 if let Some(hit) = hit {
                     map.open_hit(hit, cx);
                 }
+                cx.notify();
             }))
             .when_some(caption, |map, caption| {
                 map.child(
                     div()
                         .absolute()
-                        .left_2()
-                        .bottom_2()
+                        .left(px(10.))
+                        .bottom(px(10.))
                         .max_w(relative(0.9))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(6.0))
-                        .bg(theme.popover)
-                        .text_color(theme.popover_foreground)
+                        .px(px(8.))
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(Hsla {
+                            a: 0.86,
+                            ..color(ui::INK)
+                        })
+                        .text_color(color(ui::WHITE))
                         .text_xs()
-                        .text_ellipsis()
+                        .truncate()
                         .child(caption),
                 )
-            });
-        match fixed_height {
-            Some(height) => map.h(px(height)).flex_shrink_0(),
-            None => map.h_full(),
-        }
+            })
     }
+}
 
-    fn inspector(
-        &self,
-        scan: &SavedScan,
-        summary: &FolderSummary,
-        cx: &Context<Workspace>,
-    ) -> impl IntoElement {
-        let theme = cx.theme();
-        let selected = self.selected.and_then(|index| summary.entries.get(index));
-        let (name, path, bytes, files) = match selected {
-            Some(entry) => (
-                entry_label(entry),
-                self.folder.join(&entry.name),
-                entry.logical_bytes,
-                entry.files,
-            ),
-            None => (
-                self.folder.file_name().map_or_else(
-                    || self.folder.display().to_string(),
-                    |name| name.to_string_lossy().into_owned(),
-                ),
-                self.folder.clone(),
-                summary.logical_bytes,
-                summary.files,
-            ),
-        };
-        let fact = |label: &'static str, value: String| {
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .p_2()
-                .bg(theme.muted)
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(label),
-                )
-                .child(div().font_semibold().child(value))
-        };
-        let mut panel = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_sm()
-            .child(div().font_semibold().text_ellipsis().child(name))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(theme.muted_foreground)
-                    .line_clamp(3)
-                    .child(path.display().to_string()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(fact("Logical size", format_bytes(bytes)))
-                    .child(fact("Files", files.to_string()))
-                    .child(fact(
-                        "Of scan",
-                        format!(
-                            "{:.1}%",
-                            fraction(bytes, scan.progress.logical_bytes) * 100.0
-                        ),
-                    )),
-            );
-        panel = panel.child(open_file::buttons("space-map-open", &path));
-        // The scan root itself can't be moved; anything inside it can.
-        if path != scan.root {
-            let scan = scan.clone();
-            panel = panel.child(
-                div().flex().child(
-                    Button::new("space-map-inspector-trash")
-                        .small()
-                        .outline()
-                        .icon(Icon::new(IconName::Trash))
-                        .label("Move to Trash")
-                        .on_click(cx.listener(move |workspace, _, _, cx| {
-                            workspace.ask_trash(scan.clone(), path.clone(), cx);
-                        })),
-                ),
-            );
-        }
-        if selected.is_none() {
-            let largest = summary.types.first().map_or(1, |total| total.logical_bytes);
-            for total in summary.types.iter().take(5) {
-                panel = panel.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .child(div().size(px(8.0)).bg(type_color(total.file_type)))
-                        .child(div().w(px(150.0)).child(total.file_type))
-                        .child(
-                            div().flex_1().h(px(6.0)).bg(theme.muted).child(
-                                div()
-                                    .h_full()
-                                    .w(relative(fraction(total.logical_bytes, largest)))
-                                    .bg(type_color(total.file_type)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .w(px(70.0))
-                                .text_right()
-                                .text_color(theme.muted_foreground)
-                                .child(format_bytes(total.logical_bytes)),
-                        ),
-                );
-            }
-        }
-        panel
-    }
+fn muted_line(text: &'static str) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(color(ui::MUTED))
+        .child(text)
+}
+
+/// A folder's last name, or the whole path for a drive root.
+fn display_name(folder: &Path) -> String {
+    folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 /// How much of an entry's name a treemap box can show, step by step as it gets smaller:
@@ -1323,23 +589,24 @@ impl BoxLabel {
         }
     }
 
-    /// The name is bold in full ink; the size underneath is the same ink, dimmed.
-    fn render(self, entry: &FolderEntry) -> gpui_kit::AnyElement {
+    /// The name is semibold; the size underneath is 12 px and greyer.
+    fn render(self, entry: &FolderEntry) -> AnyElement {
         let name = || {
             div()
-                .text_ellipsis()
-                .font_semibold()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(entry_label(entry))
         };
         match self {
             Self::NameAndSize => div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
                 .child(name())
                 .child(
                     div()
-                        .text_color(Hsla {
-                            a: 0.62,
-                            ..on_type_color()
-                        })
+                        .text_xs()
+                        .text_color(gpui_kit::rgb(0x4b4b55))
                         .child(format_bytes(entry.logical_bytes)),
                 )
                 .into_any_element(),
@@ -1352,73 +619,25 @@ impl BoxLabel {
     }
 }
 
-/// A box's fill: its type colour lightened toward the top-left and deepened toward the
-/// bottom-right. The same gradient on every box keeps neighbours of similar size distinct.
-fn box_fill(color: Hsla) -> gpui_kit::Background {
-    let lighter = Hsla {
-        l: (color.l + 0.08).min(0.95),
-        ..color
-    };
-    let darker = Hsla {
-        l: (color.l - 0.10).max(0.05),
-        ..color
-    };
-    gpui_kit::linear_gradient(
-        135.0,
-        gpui_kit::linear_color_stop(lighter, 0.0),
-        gpui_kit::linear_color_stop(darker, 1.0),
-    )
-}
-
-/// Shadows that make a box float instead of drawing a border: a drop shadow `lift` pixels
-/// deep, plus a ring when the box is selected.
-fn box_shadow(lift: f32, selected: Option<Hsla>) -> Vec<gpui_kit::BoxShadow> {
-    let mut shadows = vec![gpui_kit::BoxShadow {
-        color: gpui_kit::hsla(0.0, 0.0, 0.0, 0.4),
-        offset: gpui_kit::point(px(0.0), px(lift)),
-        blur_radius: px(lift * 3.0),
-        spread_radius: px(0.0),
-        inset: false,
-    }];
-    shadows.extend(selected.map(|color| gpui_kit::BoxShadow {
-        color,
-        offset: gpui_kit::point(px(0.0), px(0.0)),
-        blur_radius: px(0.0),
-        spread_radius: px(2.0),
-        inset: false,
-    }));
-    shadows
-}
-
-/// Space around each top-level box, so its shadow separates it from its neighbours.
-const GUTTER: f32 = 1.5;
-/// Space between a box's edge and its label.
-const BOX_PADDING: f32 = 5.0;
-
 /// A corner radius no more than a third of the box's shorter side, so small boxes stay
 /// boxes instead of turning into pills and dots.
 fn corner(width: f32, height: f32, largest: f32) -> f32 {
     largest.min(width.min(height) / 3.0).max(0.0)
 }
 
-/// The years worth a bar: at least 2% of the busiest year's bytes, the latest ten of them,
-/// so a few stray old files don't stretch the graph across decades.
-fn active_years(years: &[(i32, u64)]) -> Vec<&(i32, u64)> {
-    let busiest = years.iter().map(|(_, bytes)| *bytes).max().unwrap_or(0);
-    let mut active: Vec<_> = years
-        .iter()
-        .filter(|(_, bytes)| *bytes * 50 >= busiest)
-        .collect();
-    let skip = active.len().saturating_sub(10);
-    active.drain(..skip);
-    active
+/// `color` moved `amount` of the way to white, for the design's pale tiles.
+fn tint(color: Hsla, amount: f32) -> Hsla {
+    Hsla {
+        l: color.l + (1.0 - color.l) * amount,
+        ..color
+    }
 }
 
 fn entry_label(entry: &FolderEntry) -> String {
     entry.name.to_string_lossy().into_owned()
 }
 
-fn fraction(part: u64, whole: u64) -> f32 {
+pub(super) fn fraction(part: u64, whole: u64) -> f32 {
     if whole == 0 {
         0.0
     } else {
@@ -1514,21 +733,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn box_labels_shrink_step_by_step_and_years_skip_stray_files() {
+    fn box_labels_shrink_step_by_step_and_tints_stay_light() {
         assert_eq!(BoxLabel::fits(120.0, 60.0), BoxLabel::NameAndSize);
         assert_eq!(BoxLabel::fits(60.0, 30.0), BoxLabel::Name);
         assert_eq!(BoxLabel::fits(24.0, 24.0), BoxLabel::Icon);
         assert_eq!(BoxLabel::fits(10.0, 40.0), BoxLabel::Blank);
-        let mut years: Vec<(i32, u64)> = (2000..2026).map(|year| (year, 1_000)).collect();
-        years[0].1 = 10;
-        let active = active_years(&years);
-        assert_eq!(active.len(), 10);
-        assert_eq!(active.first().map(|(year, _)| *year), Some(2016));
-        assert!(
-            active_years(&[(1999, 1), (2024, 1_000)])
-                .iter()
-                .all(|(year, _)| *year == 2024)
-        );
+        let pale = tint(gpui_kit::rgb(0x6e8bff).into(), 0.5);
+        assert!(pale.l > 0.8 && pale.l <= 1.0);
     }
 
     #[test]

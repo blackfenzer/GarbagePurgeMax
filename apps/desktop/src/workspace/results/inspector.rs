@@ -1,17 +1,18 @@
+//! The file details dialog's body: preview, name, size facts, and the evidence behind any
+//! finding (risk, cleanup rule, large file, exact duplicate).
+
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    Context, Div, Image, InteractiveElement as _, ObjectFit, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px,
+    Div, FontWeight, Image, ObjectFit, ParentElement as _, Styled as _, StyledImage as _, div, img,
+    px,
 };
 use scan_engine::{FileRecord, assess_risk, cleanup_candidate, file_type};
 use scan_store::DuplicateEvidence;
 
+use super::super::ui::{self, color};
 use super::super::{open_file, scan::format_bytes};
-use super::Workspace;
 
 pub(super) fn scanned_file(
     file: &FileRecord,
@@ -19,141 +20,121 @@ pub(super) fn scanned_file(
     duplicate: Option<&DuplicateEvidence>,
     scanned_at: Option<SystemTime>,
     (actions_id, thumbnail): (&'static str, Option<Arc<Image>>),
-    cx: &Context<Workspace>,
 ) -> Div {
-    let muted = cx.theme().muted_foreground;
     let name = file.path.file_name().unwrap_or(file.path.as_os_str());
     let risk = assess_risk(&file.path, file.read_only);
     let extension = file
         .path
         .extension()
-        .map(|extension| extension.to_string_lossy());
+        .map(|extension| extension.to_string_lossy().into_owned());
     let mut content = div()
         .flex()
         .flex_col()
-        .gap_3()
+        .gap(px(14.))
+        .text_size(px(13.))
         .children(thumbnail.map(|thumbnail| {
-            img(thumbnail)
-                .object_fit(ObjectFit::Contain)
-                .w_full()
-                .h(px(160.0))
+            div()
+                .h(px(160.))
+                .rounded(px(12.))
+                .bg(color(ui::SURFACE))
+                .p(px(8.))
+                .child(img(thumbnail).object_fit(ObjectFit::Contain).size_full())
         }))
         .child(
             div()
-                .font_semibold()
-                .child(name.to_string_lossy().into_owned()),
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.to_string_lossy().into_owned()),
+                )
+                .child(
+                    div()
+                        .mt(px(2.))
+                        .text_size(px(11.))
+                        .text_color(color(ui::MUTED))
+                        .child(file.path.display().to_string()),
+                ),
         )
         .child(
             div()
-                .text_sm()
-                .text_color(muted)
-                .child(file.path.display().to_string()),
+                .flex()
+                .gap(px(8.))
+                .child(ui::stat("Size", format_bytes(file.logical_bytes)))
+                .child(ui::stat("Kind", file_type(&file.path)))
+                .child(ui::stat(
+                    "Extension",
+                    extension.unwrap_or_else(|| "None".into()),
+                )),
         )
         .child(open_file::buttons(actions_id, &file.path))
-        .child(
-            div()
-                .text_sm()
-                .child(format!("{} logical size", format_bytes(file.logical_bytes))),
-        )
-        .child(div().text_sm().child(format!(
-            "Type · {} (extension-based)",
-            file_type(&file.path)
-        )))
-        .child(div().text_sm().child(format!(
-            "Extension · {}",
-            extension.as_deref().unwrap_or("None")
-        )))
-        .child(
-            div()
-                .text_sm()
-                .child(format!("Modified · {}", timestamp(file.modified))),
-        )
-        .child(
-            div()
-                .text_sm()
-                .child(format!("Created · {}", timestamp(file.created))),
-        );
-
-    content = content
-        .child(div().text_sm().font_semibold().child(risk.tier.label()))
-        .child(div().text_sm().text_color(muted).child(risk.reason));
+        .child(fact("Modified", timestamp(file.modified)))
+        .child(fact("Created", timestamp(file.created)))
+        .child(finding(risk.tier.label(), risk.reason.to_string()));
     if file.read_only {
-        content = content.child(div().text_sm().child("Read-only attribute set"));
+        content = content.child(fact("Attributes", "Read-only".into()));
     }
     if let Some(candidate) = scanned_at.and_then(|time| cleanup_candidate(file, time)) {
-        content = content
-            .child(
-                div()
-                    .text_sm()
-                    .font_semibold()
-                    .child(format!("Review candidate · {}", candidate.kind.label())),
-            )
-            .child(div().text_sm().text_color(muted).child(candidate.evidence))
-            .child(div().text_sm().text_color(muted).child(
-                "Metadata evidence only; this does not establish that the file is safe to remove.",
-            ));
-    } else if scanned_at.is_none() {
-        content = content.child(
-            div()
-                .text_sm()
-                .text_color(muted)
-                .child("Cleanup evidence unavailable without a saved scan time."),
-        );
+        content = content.child(finding(
+            &format!("Review candidate · {}", candidate.kind.label()),
+            format!(
+                "{} Metadata evidence only; this does not establish that the file is safe \
+                 to remove.",
+                candidate.evidence
+            ),
+        ));
     }
     if file.logical_bytes >= threshold {
-        content = content
-            .child(div().text_sm().font_semibold().child("Large file"))
-            .child(div().text_sm().text_color(muted).child(format!(
+        content = content.child(finding(
+            "Large file",
+            format!(
                 "The logical size meets the scan’s {} threshold.",
                 format_bytes(threshold)
-            )));
+            ),
+        ));
     }
     if let Some(duplicate) = duplicate {
-        content = content
-            .child(div().text_sm().font_semibold().child("Exact duplicate"))
-            .child(div().text_sm().text_color(muted).child(format!(
-                "{} distinct files had matching contents when scanned.",
+        let hash = duplicate
+            .hash
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        content = content.child(finding(
+            "Exact duplicate",
+            format!(
+                "{} distinct files had matching contents when scanned. SHA-256 {hash}",
                 duplicate.file_count
-            )))
-            .child(div().text_xs().text_color(muted).child("SHA-256"))
-            .children(duplicate.hash.chunks(16).map(|bytes| {
-                div().text_xs().child(
-                    bytes
-                        .iter()
-                        .map(|byte| format!("{byte:02x}"))
-                        .collect::<String>(),
-                )
-            }));
+            ),
+        ));
     }
     content
 }
 
-pub(super) fn render(content: Option<Div>, cx: &Context<Workspace>) -> Div {
-    let content = content.unwrap_or_else(|| {
-        div()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("Select a file to inspect its details.")
-    });
+/// A caption beside its value.
+fn fact(label: &'static str, value: String) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .gap(px(12.))
+        .child(ui::caption(label))
+        .child(div().text_color(color(ui::INK)).child(value))
+}
 
+/// A finding's title over its muted explanation.
+fn finding(title: &str, detail: String) -> Div {
     div()
         .flex()
         .flex_col()
-        .flex_shrink_0()
-        .gap_4()
-        .p_5()
-        .border_color(cx.theme().border)
-        .child(div().font_semibold().child("File Inspector"))
-        .w(px(246.0))
-        .border_l_1()
+        .gap(px(2.))
+        .p(px(10.))
+        .rounded(px(ui::CONTROL_RADIUS))
+        .bg(color(ui::SURFACE))
         .child(
             div()
-                .id("file-inspector")
-                .flex_1()
-                .min_h(px(0.0))
-                .overflow_y_scroll()
-                .child(content),
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.to_string()),
         )
+        .child(div().text_xs().text_color(color(ui::MUTED)).child(detail))
 }
 
 fn timestamp(time: Option<SystemTime>) -> String {

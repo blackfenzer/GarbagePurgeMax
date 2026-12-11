@@ -19,7 +19,11 @@ icon_assets!(
         Trash,
         Settings,
         Columns3,
-        Hourglass
+        Hourglass,
+        Download,
+        Glasses,
+        Eye,
+        ExternalLink
     ]
 );
 

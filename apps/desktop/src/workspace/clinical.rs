@@ -1,30 +1,32 @@
-//! Clinical: a white top bar with three inspection tabs (Space, Clean up, History) that
-//! each gather the pages for one job, and a Settings dialog for set-and-forget options.
+//! Clinical's shell: the top bar (logo, three inspection tabs, search, folder, Scan,
+//! Settings and "How it works"), the tab bodies, the Settings dialog and the toast.
+//! Built from `ui` components to match `docs/design/clinical.html`.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::StyledExt as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
-    button::{Button, ButtonVariants as _},
-};
 use gpui_kit::prelude::FluentBuilder as _;
+use std::time::Duration;
+
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div, img, linear_color_stop, linear_gradient, px,
-    rgb,
+    Animation, AnimationExt as _, AnyElement, Context, Div, ExternalPaths, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
+    Styled as _, div, ease_in_out, ease_out_quint, px, relative,
 };
+use scan_engine::DEFAULT_IMAGE_WORKERS;
 
-use super::{Page, Workspace, overview, trash};
+use super::scan::format_bytes;
+use super::ui::{self, Variant, color};
+use super::{Page, Workspace, clean_tab, exclusions, history_tab, logo, preferences, space_tab};
 
-/// One inspection job. Each tab shows every page that job needs side by side.
+/// One inspection job. Each tab gathers every page that job needs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Tab {
-    /// Where space goes: disk, Space Map and the file table.
+    /// Where space goes: disk, Space Map, files and details.
     #[default]
     Space,
-    /// What can go: Review's findings beside the cleanup queue.
+    /// What can go: findings, their items and the cleanup queue.
     CleanUp,
-    /// What happened: scans beside moves and restores.
+    /// What happened: scans, moves and restores.
     History,
 }
 
@@ -42,13 +44,13 @@ impl Tab {
     /// The pages this tab shows, which `load_page` fills when the tab opens.
     pub(super) fn pages(self) -> &'static [Page] {
         match self {
-            Self::Space => &[Page::SpaceMap, Page::Results],
+            Self::Space => &[Page::Overview, Page::SpaceMap, Page::Results],
             Self::CleanUp => &[Page::Review, Page::Cleanup],
             Self::History => &[Page::History, Page::Recovery],
         }
     }
 
-    /// The tab that shows `page`; Overview's parts live on Space and in Settings.
+    /// The tab that shows `page`.
     pub(super) fn of(page: Page) -> Self {
         Self::ALL
             .into_iter()
@@ -57,301 +59,739 @@ impl Tab {
     }
 }
 
-/// Space Map's height inside the scrolling Space tab: its treemap, list and inspector
-/// scroll inside it, and the file table below keeps its own scroll.
-const SPACE_MAP_HEIGHT: f32 = 640.;
-/// The queue and recovery lists' width beside Review and Scan History.
-const SIDE_WIDTH: f32 = 400.;
+/// The image-worker choices in Settings; Auto is the engine's default.
+const WORKER_CHOICES: [(&str, usize); 4] = [
+    ("Auto", DEFAULT_IMAGE_WORKERS),
+    ("2", 2),
+    ("4", 4),
+    ("8", 8),
+];
+
+/// The top bar's controls all share this height.
+const BAR_HEIGHT: f32 = 36.;
+/// How long a tab takes to fade in.
+const TAB_FADE: Duration = Duration::from_millis(220);
 
 pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
-    let theme = cx.theme();
-    let body: AnyElement = match workspace.tab {
-        Tab::Space => div()
-            .id("clinical-space")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_4()
-                            .child(overview::narrow(overview::disk_card(workspace, cx)))
-                            .child(overview::wide(overview::types_card(workspace, cx))),
-                    )
-                    .child(
-                        framed(cx)
-                            .h(px(SPACE_MAP_HEIGHT))
-                            .child(workspace.page_view(Page::SpaceMap, cx)),
-                    )
-                    .child(framed(cx).child(workspace.results.render(
-                        workspace.scan.report.as_ref(),
-                        true,
-                        cx,
-                    ))),
-            )
-            .into_any_element(),
-        tab => {
-            let [main, side] = tab.pages() else {
-                unreachable!("each tab has two pages")
-            };
-            div()
-                .flex()
-                .size_full()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .h_full()
-                        .child(workspace.page_view(*main, cx)),
-                )
-                .child(
-                    div()
-                        .w(px(SIDE_WIDTH))
-                        .flex_none()
-                        .h_full()
-                        .border_l_1()
-                        .border_color(theme.border)
-                        .bg(theme.sidebar)
-                        .child(workspace.page_view(*side, cx)),
-                )
-                .into_any_element()
+    let tab = workspace.tab;
+    let has_scan = workspace.results.is_saved() || workspace.scan.report.is_some();
+    let body = if workspace.scan.active.is_some() {
+        loading_screen(workspace, cx)
+    } else if !has_scan && tab != Tab::History {
+        start_screen(workspace, cx)
+    } else {
+        match tab {
+            Tab::Space => space_tab::render(workspace, cx),
+            Tab::CleanUp => clean_tab::render(workspace, cx),
+            Tab::History => history_tab::render(workspace, cx),
         }
     };
+    // Each tab fades and rises in; the id changes with the tab so the animation reruns.
+    let body = div().relative().size_full().child(body).with_animation(
+        ("tab-fade", tab as usize),
+        Animation::new(TAB_FADE).with_easing(ease_out_quint()),
+        |body, progress| body.opacity(progress).top(px((1. - progress) * 6.)),
+    );
     div()
         .flex()
         .flex_col()
         .size_full()
-        .bg(theme.background)
-        .text_color(theme.foreground)
+        .bg(color(ui::WHITE))
+        .text_color(color(ui::INK))
+        .text_size(px(14.))
         .child(top_bar(workspace, cx))
         .child(div().flex_1().min_h(px(0.)).child(body))
 }
 
-/// A hairline-bordered, rounded frame that clips its page to the corners.
-fn framed(cx: &Context<Workspace>) -> Div {
-    div()
-        .w_full()
-        .rounded(px(14.))
-        .border_1()
-        .border_color(cx.theme().border)
-        .overflow_hidden()
-}
-
-fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
-    let theme = cx.theme();
-    let (heading, description) = overview::scan_status(workspace);
-    let mut tabs = div()
-        .flex()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(px(10.))
-        .bg(theme.muted);
+fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
+    let mut tabs = ui::segments().h(px(BAR_HEIGHT)).items_center();
     for tab in Tab::ALL {
-        let active = workspace.tab == tab;
-        tabs = tabs.child(
-            div()
-                .id(("clinical-tab", tab as usize))
-                .px_3()
-                .py_1()
-                .rounded(px(8.))
-                .text_sm()
-                .font_medium()
-                .cursor_pointer()
-                .map(|button| {
-                    if active {
-                        button
-                            .bg(theme.background)
-                            .text_color(theme.foreground)
-                            .border_1()
-                            .border_color(theme.border)
-                            .shadow_xs()
-                    } else {
-                        button
-                            .text_color(theme.muted_foreground)
-                            .hover(|button| button.text_color(theme.foreground))
-                    }
-                })
-                .child(tab.label())
-                .on_click(cx.listener(move |workspace, _, _, cx| workspace.open_tab(tab, cx))),
-        );
+        let mut segment = ui::segment(("tab", tab as usize), tab.label(), workspace.tab == tab)
+            .h_full()
+            .py_0()
+            .on_click(cx.listener(move |workspace, _, _, cx| workspace.open_tab(tab, cx)));
+        if tab == Tab::CleanUp
+            && let Some(saved) = workspace.results.saved_scan()
+        {
+            let groups = saved.duplicate_group_count + saved.similar_group_count;
+            if groups > 0 {
+                segment = segment.child(ui::badge(groups.to_string()));
+            }
+        }
+        tabs = tabs.child(segment);
     }
 
-    let scan_control = match &workspace.scan.active {
-        Some(active) => Button::new("clinical-cancel-scan")
-            .outline()
-            .icon(Icon::new(IconName::CircleStop))
-            .label("Cancel scan")
-            .disabled(active.cancelling)
-            .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_scan(cx))),
-        None => Button::new("clinical-choose-folder")
-            .outline()
-            .icon(Icon::new(IconName::FolderOpen))
-            .label("Choose folder")
-            .disabled(!workspace.can_start_scan())
-            .on_click(cx.listener(|workspace, _, _, cx| workspace.choose_scan_folder(cx))),
-    };
+    let scanning = workspace.scan.active.is_some();
+    let analysing = workspace.scan.analysis.is_some();
     let saved_root = workspace.results.saved_scan().map(|scan| scan.root.clone());
-    let scan_again = rainbow_border(
-        Button::new("clinical-scan-again")
-            .ghost()
-            .label("Scan")
-            .disabled(saved_root.is_none() || !workspace.can_start_scan())
-            .tooltip("Scan the open folder again")
-            .on_click(cx.listener(move |workspace, _, _, cx| {
+    let folder_name = saved_root
+        .as_ref()
+        .and_then(|root| root.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Choose folder".into());
+    let folder = ui::with_tooltip(
+        ui::icon_label_button(
+            "choose-folder",
+            IconName::FolderOpen,
+            folder_name,
+            workspace.can_start_scan(),
+        )
+        .h(px(BAR_HEIGHT))
+        .py_0()
+        .text_size(px(14.)),
+        "Choose a folder to scan",
+    )
+    .on_click(cx.listener(|workspace, _, _, cx| workspace.choose_scan_folder(cx)));
+    let scan_button = if let Some(active) = &workspace.scan.active {
+        ui::button(
+            "cancel-scan",
+            if active.cancelling {
+                "Cancelling…"
+            } else {
+                "Cancel scan"
+            },
+            Variant::Rainbow,
+            !active.cancelling,
+            false,
+        )
+        .h(px(BAR_HEIGHT - 3.))
+        .py_0()
+        .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_scan(cx)))
+    } else {
+        let enabled = saved_root.is_some() && workspace.can_start_scan();
+        let button = ui::rainbow_button("scan", "", enabled, false)
+            .h(px(BAR_HEIGHT - 3.))
+            .py_0()
+            .child(Icon::new(IconName::Glasses).small())
+            .child("Scan");
+        let button = ui::with_tooltip(button, "Scan the open folder again");
+        if enabled {
+            button.on_click(cx.listener(move |workspace, _, _, cx| {
                 if let Some(root) = saved_root.clone() {
                     workspace.scan_again(root, cx);
                 }
-            })),
-        cx,
-    );
+            }))
+        } else {
+            button
+        }
+    };
 
-    div()
+    let mut bar = div()
+        .relative()
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_3()
-        .px_5()
-        .py_2()
+        .gap_x(px(16.))
+        .gap_y(px(12.))
+        .px(px(20.))
+        .py(px(12.))
         .border_b_1()
-        .border_color(theme.border)
-        .bg(theme.title_bar)
+        .border_color(color(ui::BORDER))
         .child(
             div()
                 .flex()
+                .flex_none()
                 .items_center()
-                .gap_2()
-                .child(img(crate::assets::CLINICAL_LOGO).size(px(24.)))
-                .child(div().font_semibold().child("Clinical")),
+                .gap(px(10.))
+                .child(logo::logo("bar-logo", 26., scanning || analysing))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Clinical")),
         )
         .child(tabs)
         .child(
+            div().flex_1().min_w(px(220.)).max_w(px(420.)).child(
+                ui::search_box(workspace.results.search_input())
+                    .h(px(BAR_HEIGHT))
+                    .py_0(),
+            ),
+        )
+        .child(
             div()
                 .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(200.))
-                .child(div().text_sm().font_medium().child(heading))
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .ml_auto()
+                .child(folder)
                 .child(
+                    // The ring's colours flow while the pointer is over Scan.
                     div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .line_clamp(1)
-                        .child(description),
+                        .id("scan-hover")
+                        .on_hover(cx.listener(|workspace, hovered: &bool, _, cx| {
+                            if workspace.scan_hovered != *hovered {
+                                workspace.scan_hovered = *hovered;
+                                cx.notify();
+                            }
+                        }))
+                        .child(ui::rainbow_ring_flowing(
+                            "scan-ring-flow",
+                            ui::CONTROL_RADIUS,
+                            workspace.scan_hovered,
+                            scan_button,
+                        )),
+                )
+                .child(
+                    ui::with_tooltip(
+                        ui::icon_button("settings", IconName::Settings).size(px(BAR_HEIGHT)),
+                        "Settings",
+                    )
+                    .on_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.settings_open = true;
+                        workspace.info_open = false;
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    ui::with_tooltip(
+                        ui::icon_button("how-it-works", IconName::Info).size(px(BAR_HEIGHT)),
+                        "How Clinical works",
+                    )
+                    .on_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.info_open = !workspace.info_open;
+                        cx.notify();
+                    })),
                 ),
-        )
-        .child(scan_control)
-        .child(scan_again)
-        .child(
-            Button::new("clinical-settings")
-                .ghost()
-                .icon(Icon::new(IconName::Settings))
-                .tooltip("Settings")
-                .on_click(cx.listener(|workspace, _, _, cx| {
-                    workspace.settings_open = true;
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("clinical-info")
-                .ghost()
-                .icon(Icon::new(IconName::Info))
-                .tooltip(
-                    "Scans only read. Nothing changes until you confirm.\n\
-                     Moved items go to Trash; restore them from History.\n\
-                     Duplicates are exact copies. Similar photos need your eye.",
-                ),
-        )
+        );
+    if scanning || analysing {
+        // A thin rainbow under the bar while a scan or analysis runs.
+        bar = bar.child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(-1.))
+                .h(px(2.))
+                .child(ui::rainbow_fill(0.)),
+        );
+    }
+    if workspace.info_open {
+        bar = bar.child(info_popover(cx));
+    }
+    bar.into_any_element()
 }
 
-/// Wraps `inner` in a 1.5 px blue-to-pink ring, Clinical's accent for its main actions.
-fn rainbow_border(inner: impl IntoElement, cx: &Context<Workspace>) -> Div {
+fn info_popover(cx: &Context<Workspace>) -> Div {
     div()
-        .p(px(1.5))
-        .rounded(px(10.))
-        .bg(linear_gradient(
-            90.,
-            linear_color_stop(rgb(0x6e8bff), 0.),
-            linear_color_stop(rgb(0xff6fb5), 1.),
+        .absolute()
+        .right(px(20.))
+        .top(px(58.))
+        .w(px(300.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .p_4()
+        .rounded(px(ui::CARD_RADIUS))
+        .border_1()
+        .border_color(color(ui::BORDER))
+        .bg(color(ui::WHITE))
+        .shadow_lg()
+        .text_sm()
+        .text_color(color(ui::TEXT))
+        .occlude()
+        .child(ui::heading("How it works"))
+        .child("Scans only read. Nothing changes until you confirm.")
+        .child("Moved items go to Trash. Restore them from History.")
+        .child("Duplicates are exact copies. Similar photos need your eye.")
+        .child(div().flex().justify_end().child(
+            ui::button("info-done", "Got it", Variant::Ghost, true, true).on_click(cx.listener(
+                |workspace, _, _, cx| {
+                    workspace.info_open = false;
+                    cx.notify();
+                },
+            )),
         ))
-        .child(
-            div()
-                .rounded(px(8.5))
-                .bg(cx.theme().background)
-                .child(inner),
-        )
 }
 
 impl Workspace {
     pub(super) fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.info_open = false;
         for page in tab.pages() {
             self.load_page(*page, cx);
         }
     }
 
-    /// Scan scope, exclusions, analysis, updates and theme, over either layout.
+    /// Scan scope, exclusions, duplicate analysis and updates.
     pub(super) fn settings_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if !self.settings_open {
             return None;
         }
-        let theme = cx.theme();
-        let row = |label: &'static str, control: AnyElement| {
+        let preferences = self.preferences;
+        let can_change_scope = self.can_start_scan();
+        let exclusions_locked = self.exclusion_controls_disabled();
+        let section = |label: &'static str| {
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(ui::MUTED))
+                .child(label)
+        };
+        let row = |label: &'static str, hint: Option<(&'static str, &'static str)>| {
             div()
                 .flex()
+                .flex_1()
                 .items_center()
-                .justify_between()
-                .gap_3()
-                .child(div().font_medium().child(label))
-                .child(control)
+                .gap(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label)
+                .children(hint.map(|(id, text)| ui::info_hint(id, text)))
         };
-        let content = div()
+
+        let smart_scope = ui::switch("smart-scope", preferences.smart_scope);
+        let smart_scope = if can_change_scope {
+            smart_scope.on_click(cx.listener(|workspace, _, _, cx| {
+                workspace.change_preferences(cx, |preferences| {
+                    preferences.smart_scope = !preferences.smart_scope;
+                });
+            }))
+        } else {
+            smart_scope.opacity(0.45)
+        };
+
+        let add = |id: &'static str, label: &'static str, folder: bool| {
+            let button = ui::button(id, label, Variant::Ghost, !exclusions_locked, true);
+            if exclusions_locked {
+                button
+            } else {
+                button.on_click(cx.listener(move |workspace, _, _, cx| {
+                    workspace.choose_exclusion(folder, cx);
+                }))
+            }
+        };
+        let mut excluded = div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(overview::scope_card(self, cx))
-            .child(overview::exclusions_card(self, cx))
-            .child(overview::analysis_card(self, cx))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(color(ui::BORDER));
+        if self.exclusions.paths.is_empty() {
+            excluded = excluded.child(
+                div()
+                    .p_3()
+                    .text_sm()
+                    .text_center()
+                    .text_color(color(ui::MUTED))
+                    .child("Nothing excluded"),
+            );
+        }
+        for (index, path) in self.exclusions.paths.iter().enumerate() {
+            let remove = path.clone();
+            let label = exclusions::path_label(path);
+            let remove_button = ui::row_icon_button(("remove-exclusion", index), IconName::Close);
+            let remove_button = if exclusions_locked {
+                remove_button.opacity(0.45)
+            } else {
+                ui::with_tooltip(remove_button, "Remove").on_click(cx.listener(
+                    move |workspace, _, _, cx| workspace.remove_exclusion(remove.clone(), cx),
+                ))
+            };
+            excluded = excluded.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_3()
+                    .pr_2()
+                    .py(px(6.))
+                    .when(index > 0, |row| {
+                        row.border_t_1().border_color(color(ui::ROW_LINE))
+                    })
+                    .text_sm()
+                    .child(div().flex_1().min_w(px(0.)).text_ellipsis().child(label))
+                    .child(remove_button),
+            );
+        }
+        let exclusions_error = self.exclusions.error.clone();
+
+        let auto_analyze = ui::switch("auto-analyze", preferences.auto_analyze).on_click(
+            cx.listener(|workspace, _, _, cx| {
+                workspace.change_preferences(cx, |preferences| {
+                    preferences.auto_analyze = !preferences.auto_analyze;
+                });
+            }),
+        );
+        let max_workers = preferences::max_workers();
+        let mut workers = ui::segments();
+        for (index, (label, count)) in WORKER_CHOICES.into_iter().enumerate() {
+            let count = count.min(max_workers);
+            let on = if index == 0 {
+                preferences.analysis_workers == DEFAULT_IMAGE_WORKERS.min(max_workers)
+            } else {
+                preferences.analysis_workers == count
+                    && count != DEFAULT_IMAGE_WORKERS.min(max_workers)
+            };
+            workers = workers.child(
+                ui::segment(("workers", index), label, on)
+                    .py(px(4.))
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.change_preferences(cx, |preferences| {
+                            preferences.analysis_workers = count;
+                        });
+                    })),
+            );
+        }
+        let analysis_button = if self.scan.analysis.is_some() {
+            ui::button(
+                "cancel-analysis",
+                "Stop analysis",
+                Variant::Ghost,
+                true,
+                true,
+            )
+            .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_analysis(cx)))
+        } else {
+            let saved = self.results.saved_scan().cloned();
+            let enabled = saved.is_some() && self.can_start_scan();
+            let button = ui::button(
+                "run-analysis",
+                "Run analysis now",
+                Variant::Ghost,
+                enabled,
+                true,
+            );
+            if enabled {
+                button.on_click(cx.listener(move |workspace, _, _, cx| {
+                    if let Some(scan) = saved.clone() {
+                        workspace.start_analysis(scan, cx);
+                    }
+                }))
+            } else {
+                button
+            }
+        };
+
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(section("Scan"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(row(
+                        "Smart scope",
+                        Some((
+                            "smart-scope-hint",
+                            "Skips dependency and build folders inside projects, and never reads \
+                         app bundles, system folders or cloud-only files for duplicates.",
+                        )),
+                    ))
+                    .child(smart_scope),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(row(
-                        "Theme",
-                        self.theme_buttons(false, cx).into_any_element(),
-                    ))
-                    .child(row(
-                        concat!("Clinical v", env!("CARGO_PKG_VERSION")),
-                        self.update.button(cx).into_any_element(),
-                    )),
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(row(
+                                "Exclusions",
+                                Some(("exclusions-hint", "Skipped in every future scan.")),
+                            ))
+                            .child(add("exclude-folder", "+ Folder", true))
+                            .child(add("exclude-file", "+ File", false)),
+                    )
+                    .child(excluded)
+                    .children(
+                        exclusions_error
+                            .map(|error| div().text_xs().text_color(color(0xb42318)).child(error)),
+                    ),
+            )
+            .child(ui::divider())
+            .child(section("Duplicate analysis"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(row("Analyze after each scan", None))
+                    .child(auto_analyze),
             )
             .child(
-                div().flex().justify_end().child(
-                    Button::new("settings-done")
-                        .primary()
-                        .label("Done")
-                        .on_click(cx.listener(|workspace, _, _, cx| {
-                            workspace.settings_open = false;
-                            cx.notify();
-                        })),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(row(
+                        "Image workers",
+                        Some((
+                            "workers-hint",
+                            "More workers compare similar photos faster but use more CPU.",
+                        )),
+                    ))
+                    .child(workers),
+            )
+            .child(analysis_button)
+            .child(ui::divider())
+            .child(section("About"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .gap(px(6.))
+                            .child(div().font_weight(FontWeight::MEDIUM).child("Clinical"))
+                            .child(
+                                div()
+                                    .text_color(color(ui::MUTED))
+                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
+                            ),
+                    )
+                    .child(self.update.view(cx)),
             );
-        Some(trash::modal(
-            "settings-dialog",
-            IconName::Settings,
+        let close = |workspace: &mut Workspace, cx: &mut Context<Workspace>| {
+            workspace.settings_open = false;
+            cx.notify();
+        };
+        let footer = ui::button("settings-done", "Done", Variant::Primary, true, true)
+            .px(px(18.))
+            .on_click(cx.listener(move |workspace, _, _, cx| close(workspace, cx)))
+            .into_any_element();
+        Some(ui::modal(
+            "settings",
             "Settings",
-            content,
-            cx,
+            520.,
+            body,
+            Some(footer),
+            ui::close_button("settings-close")
+                .on_click(cx.listener(move |workspace, _, _, cx| close(workspace, cx))),
         ))
     }
+
+    /// The toast card at the bottom of the window.
+    pub(super) fn toast_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let toast = self.toast.as_ref()?;
+        let close = |workspace: &mut Self, cx: &mut Context<Self>| {
+            workspace.toast = None;
+            workspace.toast_timer = None;
+            cx.notify();
+        };
+        let action = toast.action;
+        let card = div()
+            .id("toast")
+            .flex()
+            .items_center()
+            .gap_3()
+            .pl_4()
+            .pr_2()
+            .py_2()
+            .rounded(px(ui::CARD_RADIUS))
+            .border_1()
+            .border_color(color(ui::BORDER))
+            .bg(color(ui::WHITE))
+            .text_sm()
+            .shadow_lg()
+            .child(toast.message.clone())
+            .children(toast.action.map(|(label, page)| {
+                ui::button("toast-action", label, Variant::Primary, true, true).on_click(
+                    cx.listener(move |workspace, _, _, cx| {
+                        cx.stop_propagation();
+                        workspace.show_page(page);
+                        workspace.load_page(page, cx);
+                        close(workspace, cx);
+                    }),
+                )
+            }))
+            .child(
+                ui::button("toast-dismiss", "Dismiss", Variant::Quiet, true, true).on_click(
+                    cx.listener(move |workspace, _, _, cx| {
+                        cx.stop_propagation();
+                        close(workspace, cx);
+                    }),
+                ),
+            )
+            // Clicking anywhere on a toast with a page opens that page.
+            .when_some(action, |card, (_, page)| {
+                card.cursor_pointer()
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.show_page(page);
+                        workspace.load_page(page, cx);
+                        close(workspace, cx);
+                    }))
+            });
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(24.))
+                .flex()
+                .justify_center()
+                .child(card)
+                .into_any_element(),
+        )
+    }
+}
+
+/// Shown instead of a tab while a scan indexes: the turning hourglass, live counts and a
+/// running bar.
+fn loading_screen(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
+    let Some(active) = &workspace.scan.active else {
+        return div().into_any_element();
+    };
+    let name = active.root.file_name().map_or_else(
+        || active.root.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let progress = active.progress;
+    let heading = if active.analyzing {
+        format!("Checking {name} for duplicates")
+    } else {
+        format!("Scanning {name}")
+    };
+    let bar = div()
+        .relative()
+        .w(px(280.))
+        .h(px(4.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(color(ui::TRACK))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(px(110.))
+                .child(ui::rainbow_fill(2.))
+                .with_animation(
+                    "scan-bar",
+                    Animation::new(Duration::from_millis(1300))
+                        .repeat()
+                        .with_easing(ease_in_out),
+                    |bar, progress| bar.left(px(-110. + progress * 390.)),
+                ),
+        );
+    let cancel = ui::button(
+        "loading-cancel",
+        if active.cancelling {
+            "Cancelling…"
+        } else {
+            "Cancel"
+        },
+        Variant::Quiet,
+        !active.cancelling,
+        true,
+    );
+    let cancel = if active.cancelling {
+        cancel
+    } else {
+        cancel.on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_scan(cx)))
+    };
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(14.))
+                .child(logo::logo("loading-logo", 72., true))
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(heading),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(color(ui::MUTED))
+                        .child(format!(
+                            "{} files · {}",
+                            progress.files,
+                            format_bytes(progress.logical_bytes)
+                        )),
+                )
+                .child(bar)
+                .child(cancel),
+        )
+        .into_any_element()
+}
+
+/// Shown before any scan: a dashed drop area that also opens the folder picker.
+fn start_screen(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
+    let enabled = workspace.can_start_scan();
+    let mut zone = div()
+        .id("start-drop")
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(12.))
+        .w(px(520.))
+        .max_w(relative(1.))
+        .h(px(280.))
+        .rounded(px(18.))
+        .border_2()
+        .border_dashed()
+        .border_color(color(ui::CONTROL_BORDER))
+        .bg(color(ui::SUBTLE))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(56.))
+                .rounded_full()
+                .border_1()
+                .border_color(color(ui::BORDER))
+                .bg(color(ui::WHITE))
+                .text_color(color(ui::RAINBOW[1]))
+                .child(Icon::new(IconName::FolderOpen).large()),
+        )
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Choose or drop a folder to start"),
+        )
+        .child(ui::caption(
+            "Clinical only reads it. Nothing moves until you confirm.",
+        ))
+        .child(ui::rainbow_ring(
+            ui::CONTROL_RADIUS,
+            ui::rainbow_button("start-choose", "Choose folder", enabled, true),
+        ));
+    if enabled {
+        zone = zone
+            .cursor_pointer()
+            .hover(|style| {
+                style
+                    .border_color(color(ui::RAINBOW[1]))
+                    .bg(color(ui::SELECTED))
+            })
+            .drag_over::<ExternalPaths>(|style, _, _, _| {
+                style
+                    .border_color(color(ui::RAINBOW[1]))
+                    .bg(color(ui::SELECTED))
+            })
+            .on_drop(cx.listener(|workspace, paths: &ExternalPaths, _, cx| {
+                // Only a folder can be scanned; a dropped file is ignored.
+                if let Some(folder) = paths.paths().iter().find(|path| path.is_dir()) {
+                    workspace.scan_again(folder.clone(), cx);
+                }
+            }))
+            .on_click(cx.listener(|workspace, _, _, cx| workspace.choose_scan_folder(cx)));
+    }
+    div()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(24.))
+        .child(zone)
+        .into_any_element()
 }

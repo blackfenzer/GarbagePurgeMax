@@ -31,6 +31,15 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             assets::load_fonts(cx);
+            cx.bind_keys([gpui_kit::KeyBinding::new(
+                if cfg!(target_os = "macos") {
+                    "cmd-k"
+                } else {
+                    "ctrl-k"
+                },
+                workspace::FocusSearch,
+                None,
+            )]);
             // Single-window app: without this, closing the window leaves the process running,
             // and a relaunch becomes a second instance competing for the scan database.
             cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -42,7 +51,7 @@ fn main() {
             };
 
             match gpui_kit::open_window(options, cx, |window, cx| {
-                window.set_window_title("Storage Clinic");
+                window.set_window_title("Clinical");
                 cx.new(|cx| Workspace::new(window, cx))
             }) {
                 Ok(_) => {

@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Clinical — redesign</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap">
+<style>
+body{margin:0;background:#fff}*{box-sizing:border-box}button,input{font:inherit;color:inherit}button{cursor:pointer}
+a{color:#6B6B76}a:hover{color:#0A0A0B}:focus-visible{outline:2px solid #8B5CF6;outline-offset:2px}
+.rb{position:relative}.rb::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:linear-gradient(90deg,#6E8BFF,#B36BFF,#FF6FB5,#FFA65C);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.rt{background:linear-gradient(90deg,#5B7CFF,#A855F7,#EC4899,#F97316);-webkit-background-clip:text;background-clip:text;color:transparent}
+.seg{background:transparent;border:0;padding:6px 14px;border-radius:8px;color:#6B6B76;font-weight:500;display:flex;align-items:center;gap:6px}.seg.on{background:#fff;color:#0A0A0B;box-shadow:0 1px 2px rgba(10,10,11,.08),0 0 0 1px #ECECEF}
+.ghost{background:#fff;border:1px solid #ECECEF;border-radius:10px;padding:8px 12px;display:flex;align-items:center;gap:8px;font-weight:500}.ghost:hover{background:#FAFAFB}
+.tile{position:relative;border:1px solid rgba(10,10,11,.06);border-radius:10px;padding:10px;text-align:left;display:flex;flex-direction:column;gap:6px;overflow:hidden;min-width:0;min-height:0}.tile:hover{filter:brightness(.985)}
+.sub{background:rgba(255,255,255,.6);border-radius:6px;padding:6px 8px;font-size:11px;color:#4B4B55;overflow:hidden}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;font-size:13px}.t th{font-size:12px;font-weight:500;color:#6B6B76;text-align:left;padding:8px 14px;border-bottom:1px solid #ECECEF}.t td{padding:9px 14px;border-bottom:1px solid #F2F2F4;cursor:pointer}.t tbody tr:last-child td{border-bottom:0}
+.row:hover td{background:#FAFAFB}.row.on td{background:#F5F3FF}
+.cat{width:100%;display:flex;align-items:center;gap:10px;border:1px solid transparent;background:transparent;border-radius:10px;padding:10px 12px;text-align:left}.cat:hover{background:#EFEFF1}.cat.on{background:#fff;border-color:#ECECEF;box-shadow:0 1px 2px rgba(10,10,11,.05)}
+.box{width:20px;height:20px;flex:none;border-radius:6px;border:1.5px solid #D4D4D8;background:#fff;display:grid;place-items:center;padding:0;color:transparent}.box.on{background:#0A0A0B;border-color:#0A0A0B;color:#fff}
+.keep{border:1px solid #ECECEF;background:#fff;border-radius:999px;padding:3px 10px;font-size:12px;color:#6B6B76}.keep.on{background:#0A0A0B;color:#fff;border-color:#0A0A0B}
+.icon{width:32px;height:32px;border-radius:9px;border:1px solid #ECECEF;background:#fff;display:grid;place-items:center;padding:0;color:#6B6B76}.icon:hover{color:#0A0A0B}
+.sort{border:0;background:transparent;padding:0;font-weight:500;color:inherit;display:inline-flex;gap:4px;align-items:center}.sort:hover{color:#0A0A0B}.chip{border:1px solid #ECECEF;background:#fff;border-radius:999px;padding:4px 10px;font-size:12px;color:#3F3F46;display:flex;gap:6px;align-items:center}.chip.on{background:#0A0A0B;border-color:#0A0A0B;color:#fff}
+.sw{width:36px;height:20px;flex:none;border-radius:999px;background:#E4E4E7;border:0;position:relative;padding:0}.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:999px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}.sw.on{background:#0A0A0B}.sw.on::after{transform:translateX(16px)}
+@keyframes scan{from{transform:translateX(-100%)}to{transform:translateX(100%)}}.bar{animation:scan 1.1s ease-in-out infinite}@media (prefers-reduced-motion:reduce){.bar{animation:none}}
+.mono{font-variant-numeric:tabular-nums}
+</style>
+</helmet>
+<div style="position: relative; min-height: 900px; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; color: #0A0A0B; font-size: 14px; background: #FFFFFF">
+
+<header style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 12px 20px; border-bottom: 1px solid #ECECEF">
+  <div style="display: flex; align-items: center; gap: 10px">
+    <svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24">
+      <defs>
+        <clipPath id="scLogoClip"><path d="M5.5 2h13a1 1 0 0 1 1 1v1.4a1 1 0 0 1-.3.7l-5.8 5.9a1.4 1.4 0 0 0 0 2l5.8 5.9a1 1 0 0 1 .3.7V21a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1v-1.4a1 1 0 0 1 .3-.7l5.8-5.9a1.4 1.4 0 0 0 0-2L4.8 5.1a1 1 0 0 1-.3-.7V3a1 1 0 0 1 1-1z"></path></clipPath>
+        <filter id="scLogoBlur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2"></feGaussianBlur></filter>
+      </defs>
+      <g clip-path="url(#scLogoClip)">
+        <rect width="24" height="24" fill="#B98AFF"></rect>
+        <g filter="url(#scLogoBlur)">
+          <circle cx="5" cy="7" r="7" fill="#5B8CFF"></circle>
+          <circle cx="20" cy="8" r="6.5" fill="#FF6FB5"></circle>
+          <circle cx="16" cy="21" r="7" fill="#FFA65C"></circle>
+          <circle cx="5" cy="20" r="5" fill="#C77DFF"></circle>
+          <circle cx="11" cy="5" r="3.5" fill="#FFFFFF" opacity="0.7"></circle>
+        </g>
+      </g>
+    </svg>
+    <span style="font-weight: 600; letter-spacing: -0.01em">Clinical</span>
+  </div>
+  <nav aria-label="Inspections" style="display: flex; gap: 2px; padding: 3px; background: #F4F4F5; border-radius: 10px">
+    <button class="{{segSpace}}" onClick="{{goSpace}}">Space</button>
+    <button class="{{segClean}}" onClick="{{goClean}}">Clean up <span class="mono" style="font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #0A0A0B; color: #fff">{{canGo}}</span></button>
+    <button class="{{segHist}}" onClick="{{goHist}}">History</button>
+  </nav>
+  <label style="flex: 1 1 220px; max-width: 420px; display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid #ECECEF; border-radius: 10px; background: #FAFAFB; color: #6B6B76">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+    <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Find any file</span>
+    <input value="{{q}}" onChange="{{onQ}}" placeholder="Find any file, type or folder" style="flex: 1; min-width: 0; border: 0; background: transparent; outline: none; color: #0A0A0B">
+    <kbd class="mono" style="font-size: 11px; padding: 1px 6px; border: 1px solid #ECECEF; border-radius: 6px; background: #fff">⌘K</kbd>
+  </label>
+  <div style="margin-left: auto; display: flex; align-items: center; gap: 8px">
+    <button class="ghost">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h8.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"></path></svg>
+      Home <span style="color: #6B6B76; font-weight: 400">~</span>
+    </button>
+    <button class="ghost rb" onClick="{{scan}}" style="border-color: transparent">
+      {{scanLabel}}
+    </button>
+    <button class="icon" aria-label="Settings" onClick="{{openSettings}}">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"></path><circle cx="15" cy="6" r="2"></circle><circle cx="9" cy="12" r="2"></circle><circle cx="17" cy="18" r="2"></circle></svg>
+    </button>
+    <button class="icon" aria-label="How Clinical works" onClick="{{toggleInfo}}">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>
+    </button>
+  </div>
+  <sc-if value="{{scanning}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden">
+      <div class="bar" style="width: 100%; height: 100%; background: linear-gradient(90deg, transparent, #6E8BFF, #B36BFF, #FF6FB5, #FFA65C, transparent)"></div>
+    </div>
+  </sc-if>
+  <sc-if value="{{info}}" hint-placeholder-val="{{ false }}">
+    <div role="dialog" aria-label="How it works" style="position: absolute; right: 20px; top: 56px; z-index: 5; width: 300px; padding: 16px; background: #fff; border: 1px solid #ECECEF; border-radius: 14px; box-shadow: 0 12px 32px rgba(10,10,11,.10); display: flex; flex-direction: column; gap: 10px; font-size: 13px; color: #3F3F46">
+      <div style="font-weight: 600; color: #0A0A0B">How it works</div>
+      <div>Scans only read. Nothing changes until you confirm.</div>
+      <div>Moved items go to Trash. Restore them from History.</div>
+      <div>Duplicates are exact copies. Similar photos need your eye.</div>
+      <button class="ghost" onClick="{{toggleInfo}}" style="align-self: flex-end; padding: 6px 12px">Got it</button>
+    </div>
+  </sc-if>
+</header>
+
+<sc-if value="{{isSpace}}" hint-placeholder-val="{{ true }}">
+<main style="display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 20px 24px">
+  <section style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 24px">
+      <div>
+        <div style="font-size: 12px; color: #6B6B76">Home</div>
+        <div style="font-size: 28px; font-weight: 600; letter-spacing: -0.02em">369 GB <span style="font-size: 14px; font-weight: 400; color: #6B6B76">used of 494 GB</span></div>
+      </div>
+      <div aria-label="Disk use by folder" role="img" style="flex: 1 1 320px; display: flex; gap: 2px; height: 8px; border-radius: 999px; overflow: hidden; margin-bottom: 10px; background: #F2F2F4">
+        <span style="width: 28.7%; background: #7C8CFF"></span><span style="width: 19.8%; background: #F472B6"></span><span style="width: 10.9%; background: #FB923C"></span><span style="width: 6.3%; background: #34D399"></span><span style="width: 4.5%; background: #60A5FA"></span><span style="width: 2.4%; background: #A78BFA"></span><span style="width: 1.2%; background: #FACC15"></span>
+      </div>
+    </div>
+
+    <div style="border: 1px solid #ECECEF; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; align-items: center; gap: 6px; font-size: 13px; color: #6B6B76">
+        <span>Home</span><span aria-hidden="true">›</span><span style="color: #0A0A0B; font-weight: 500">{{folderName}}</span>
+      </div>
+      <div style="display: grid; height: 360px; gap: 6px; grid-template-columns: 38fr 16fr 11fr 15fr; grid-template-rows: repeat(4, minmax(0, 1fr)); grid-template-areas: 'lib dev dev mov' 'lib dev dev mov' 'lib pic dl doc' 'lib pic dl mus'">
+        <button class="tile {{tc.lib}}" onClick="{{pick.lib}}" style="grid-area: lib; background: #EEF0FF">
+          <span style="display: flex; justify-content: space-between; gap: 8px"><b style="font-weight: 600">Library</b><span class="mono" style="font-size: 12px; color: #4B4B55">142 GB</span></span>
+          <span style="flex: 1; min-height: 0; display: grid; gap: 4px; grid-template-columns: 3fr 2fr; grid-template-rows: 3fr 2fr 1fr">
+            <span class="sub" style="grid-row: span 2">Caches · 61 GB</span><span class="sub">Containers · 38 GB</span><span class="sub">App Support · 29 GB</span><span class="sub" style="grid-column: span 2">Xcode · 14 GB</span>
+          </span>
+        </button>
+        <button class="tile {{tc.dev}}" onClick="{{pick.dev}}" style="grid-area: dev; background: #FDEEF6">
+          <span style="display: flex; justify-content: space-between; gap: 8px"><b style="font-weight: 600">Developer</b><span class="mono" style="font-size: 12px; color: #4B4B55">98 GB</span></span>
+          <span style="flex: 1; min-height: 0; display: grid; gap: 4px; grid-template-columns: 3fr 1.3fr 1fr">
+            <span class="sub">projects · 61 GB</span><span class="sub">android · 21 GB</span><span class="sub">sdks · 16 GB</span>
+          </span>
+        </button>
+        <button class="tile {{tc.mov}}" onClick="{{pick.mov}}" style="grid-area: mov; background: #FFF1E6"><b style="font-weight: 600">Movies</b><span class="mono" style="font-size: 12px; color: #4B4B55">54 GB</span></button>
+        <button class="tile {{tc.pic}}" onClick="{{pick.pic}}" style="grid-area: pic; background: #E8F8F1"><b style="font-weight: 600">Pictures</b><span class="mono" style="font-size: 12px; color: #4B4B55">31 GB</span></button>
+        <button class="tile {{tc.dl}}" onClick="{{pick.dl}}" style="grid-area: dl; background: #EAF3FF"><b style="font-weight: 600">Downloads</b><span class="mono" style="font-size: 12px; color: #4B4B55">22 GB</span></button>
+        <button class="tile {{tc.doc}}" onClick="{{pick.doc}}" style="grid-area: doc; background: #F3EEFF"><b style="font-weight: 600">Documents</b><span class="mono" style="font-size: 12px; color: #4B4B55">12 GB</span></button>
+        <button class="tile {{tc.mus}}" onClick="{{pick.mus}}" style="grid-area: mus; background: #FFF9DB"><b style="font-weight: 600">Music</b><span class="mono" style="font-size: 12px; color: #4B4B55">6 GB</span></button>
+      </div>
+    </div>
+
+    <div style="border: 1px solid #ECECEF; border-radius: 14px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px">
+        <span style="font-weight: 600; font-size: 13px">{{tableTitle}}</span>
+        <span class="mono" style="font-size: 12px; color: #6B6B76">{{rowCount}}</span>
+        <div role="group" aria-label="Scope" style="display: flex; gap: 2px; padding: 3px; background: #F4F4F5; border-radius: 10px; margin-left: 8px">
+          <button class="{{scopeHereCls}}" onClick="{{setHere}}" style="padding: 3px 10px; font-size: 12px">{{folderName}}</button>
+          <button class="{{scopeAllCls}}" onClick="{{setAll}}" style="padding: 3px 10px; font-size: 12px">All of Home</button>
+        </div>
+        <div style="margin-left: auto; display: flex; gap: 6px; position: relative">
+          <button class="ghost" onClick="{{exportCsv}}" style="padding: 5px 10px; font-size: 13px">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg>Export CSV
+          </button>
+          <button class="ghost" onClick="{{toggleCols}}" aria-expanded="{{colsOpen}}" style="padding: 5px 10px; font-size: 13px">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v14H4zM10 5v14M15 5v14"></path></svg>Columns
+          </button>
+          <sc-if value="{{colsOpen}}" hint-placeholder-val="{{ false }}">
+            <div role="dialog" aria-label="Columns" style="position: absolute; right: 0; top: 38px; z-index: 6; width: 220px; background: #fff; border: 1px solid #ECECEF; border-radius: 12px; box-shadow: 0 12px 32px rgba(10,10,11,.10); padding: 6px">
+              <div style="padding: 6px 8px; font-size: 12px; color: #6B6B76">Show columns</div>
+              <sc-for list="{{colOptions}}" as="co" hint-placeholder-count="8">
+                <button onClick="{{co.toggle}}" role="menuitemcheckbox" aria-checked="{{co.on}}" style="width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 13px">
+                  <span class="{{co.box}}" style="width: 16px; height: 16px; border-radius: 5px"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg></span>{{co.label}}
+                </button>
+              </sc-for>
+              <div style="height: 1px; background: #ECECEF; margin: 4px 0"></div>
+              <button onClick="{{resetCols}}" style="width: 100%; border: 0; background: transparent; padding: 7px 8px; border-radius: 8px; text-align: left; font-size: 13px; color: #6B6B76">Reset to default</button>
+            </div>
+          </sc-if>
+        </div>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 12px">
+        <sc-for list="{{types}}" as="ty" hint-placeholder-count="5">
+          <button class="{{ty.cls}}" onClick="{{ty.pick}}">{{ty.label}} <span class="mono" style="opacity: .6">{{ty.count}}</span></button>
+        </sc-for>
+      </div>
+      <sc-if value="{{trashAsk}}" hint-placeholder-val="{{ false }}">
+        <div style="margin: 0 14px 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; background: #FAFAFB; border: 1px solid #ECECEF; border-radius: 10px; font-size: 13px">
+          <span style="flex: 1 1 240px">Move <b style="font-weight: 600">{{trashName}}</b> ({{trashSize}}) to Trash?</span>
+          <button onClick="{{doTrash}}" style="border: 0; border-radius: 10px; padding: 6px 14px; background: #0A0A0B; color: #fff; font-weight: 500">Move</button>
+          <button class="ghost" onClick="{{cancelTrash}}" style="padding: 6px 12px">Cancel</button>
+        </div>
+      </sc-if>
+      <div style="overflow-x: auto; border-top: 1px solid #ECECEF; border-radius: 0 0 14px 14px">
+        <table class="t">
+          <thead><tr>
+            <th scope="col"><button class="sort" onClick="{{sortBy.name}}">Name {{arrow.name}}</button></th>
+            <sc-if value="{{cols.size}}" hint-placeholder-val="{{ true }}"><th scope="col" style="text-align: right"><button class="sort" onClick="{{sortBy.size}}">Size {{arrow.size}}</button></th></sc-if>
+            <sc-if value="{{cols.share}}" hint-placeholder-val="{{ true }}"><th scope="col" style="width: 160px">{{shareLabel}}</th></sc-if>
+            <sc-if value="{{cols.kind}}" hint-placeholder-val="{{ true }}"><th scope="col"><button class="sort" onClick="{{sortBy.kind}}">Kind {{arrow.kind}}</button></th></sc-if>
+            <sc-if value="{{cols.modified}}" hint-placeholder-val="{{ true }}"><th scope="col"><button class="sort" onClick="{{sortBy.modified}}">Modified {{arrow.modified}}</button></th></sc-if>
+            <sc-if value="{{cols.opened}}" hint-placeholder-val="{{ false }}"><th scope="col"><button class="sort" onClick="{{sortBy.opened}}">Last opened {{arrow.opened}}</button></th></sc-if>
+            <sc-if value="{{cols.created}}" hint-placeholder-val="{{ false }}"><th scope="col"><button class="sort" onClick="{{sortBy.created}}">Created {{arrow.created}}</button></th></sc-if>
+            <sc-if value="{{cols.ext}}" hint-placeholder-val="{{ false }}"><th scope="col">Extension</th></sc-if>
+            <sc-if value="{{cols.location}}" hint-placeholder-val="{{ false }}"><th scope="col">Location</th></sc-if>
+            <th scope="col" style="width: 44px"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Actions</span></th>
+          </tr></thead>
+          <tbody>
+            <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+              <tr class="{{r.cls}}" onClick="{{r.pick}}">
+                <td><div style="font-weight: 500">{{r.name}}</div><div style="font-size: 11px; color: #6B6B76">{{r.sub}}</div></td>
+                <sc-if value="{{cols.size}}" hint-placeholder-val="{{ true }}"><td class="mono" style="text-align: right; white-space: nowrap">{{r.size}}</td></sc-if>
+                <sc-if value="{{cols.share}}" hint-placeholder-val="{{ true }}"><td><div style="display: flex; align-items: center; gap: 8px"><div style="flex: 1; min-width: 60px; height: 6px; border-radius: 999px; background: #F2F2F4; overflow: hidden"><div style="height: 100%; width: {{r.pct}}; border-radius: 999px; background: linear-gradient(90deg, #6E8BFF, #B36BFF, #FF6FB5)"></div></div><span class="mono" style="width: 44px; text-align: right; font-size: 12px; color: #6B6B76">{{r.pctLabel}}</span></div></td></sc-if>
+                <sc-if value="{{cols.kind}}" hint-placeholder-val="{{ true }}"><td style="color: #6B6B76">{{r.kind}}</td></sc-if>
+                <sc-if value="{{cols.modified}}" hint-placeholder-val="{{ true }}"><td style="color: #6B6B76; white-space: nowrap">{{r.modified}}</td></sc-if>
+                <sc-if value="{{cols.opened}}" hint-placeholder-val="{{ false }}"><td style="color: #6B6B76; white-space: nowrap">{{r.opened}}</td></sc-if>
+                <sc-if value="{{cols.created}}" hint-placeholder-val="{{ false }}"><td style="color: #6B6B76; white-space: nowrap">{{r.created}}</td></sc-if>
+                <sc-if value="{{cols.ext}}" hint-placeholder-val="{{ false }}"><td class="mono" style="color: #6B6B76">{{r.ext}}</td></sc-if>
+                <sc-if value="{{cols.location}}" hint-placeholder-val="{{ false }}"><td style="color: #6B6B76; font-size: 12px">{{r.location}}</td></sc-if>
+                <td><button class="icon" onClick="{{r.trash}}" aria-label="Move {{r.name}} to Trash" style="width: 28px; height: 28px; border: 0; background: transparent"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></svg></button></td>
+              </tr>
+            </sc-for>
+          </tbody>
+        </table>
+        <sc-if value="{{noRows}}" hint-placeholder-val="{{ false }}">
+          <div style="padding: 28px; text-align: center; font-size: 13px; color: #6B6B76">No files match</div>
+        </sc-if>
+      </div>
+    </div>
+  </section>
+
+  <aside aria-label="Details" style="flex: 1 1 300px; min-width: 0; align-self: flex-start; border: 1px solid #ECECEF; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+    <div aria-hidden="true" style="height: 150px; border-radius: 12px; background: {{insp.bg}}; display: grid; place-items: center; color: #4B4B55">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path></svg>
+    </div>
+    <div>
+      <div style="font-size: 16px; font-weight: 600; word-break: break-word">{{insp.title}}</div>
+      <div class="mono" style="font-size: 11px; color: #6B6B76; word-break: break-all; margin-top: 2px">{{insp.path}}</div>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+      <div style="background: #F7F7F8; border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: #6B6B76">Size</div><div class="mono" style="font-weight: 500">{{insp.size}}</div></div>
+      <div style="background: #F7F7F8; border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: #6B6B76">{{insp.kindLabel}}</div><div style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{insp.kind}}</div></div>
+      <div style="background: #F7F7F8; border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: #6B6B76">Of Home</div><div class="mono" style="font-weight: 500">{{insp.share}}</div></div>
+    </div>
+    <div style="display: flex; gap: 8px">
+      <button class="ghost" style="flex: 1; justify-content: center">Open</button>
+      <button class="ghost" style="flex: 1; justify-content: center">Reveal</button>
+    </div>
+    <sc-if value="{{insp.isFile}}" hint-placeholder-val="{{ false }}">
+      <button class="ghost rb" onClick="{{insp.toggle}}" style="justify-content: center; border-color: transparent">{{insp.queueLabel}}</button>
+    </sc-if>
+  </aside>
+</main>
+</sc-if>
+
+<sc-if value="{{isClean}}" hint-placeholder-val="{{ false }}">
+<main style="display: flex; flex-wrap: wrap; gap: 16px; padding: 16px 20px 24px">
+  <nav aria-label="Findings" style="flex: 1 1 240px; max-width: 300px; align-self: flex-start; background: #F7F7F8; border-radius: 14px; padding: 6px; display: flex; flex-direction: column; gap: 2px">
+    <div style="padding: 12px 12px 14px">
+      <div style="font-size: 12px; color: #6B6B76">Can go</div>
+      <div class="rt" style="font-size: 32px; font-weight: 600; letter-spacing: -0.02em">{{canGo}}</div>
+    </div>
+    <sc-for list="{{cats}}" as="c" hint-placeholder-count="5">
+      <button class="{{c.cls}}" onClick="{{c.pick}}">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 999px; background: {{c.dot}}"></span>
+        <span style="flex: 1; font-weight: 500">{{c.label}}</span>
+        <span class="mono" style="font-size: 12px; color: #6B6B76">{{c.size}}</span>
+      </button>
+    </sc-for>
+  </nav>
+
+  <section style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <h2 style="margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">{{cat.label}}</h2>
+      <span style="font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: {{cat.chipBg}}; color: {{cat.chipFg}}">{{cat.risk}}</span>
+      <span title="{{cat.why}}" aria-label="{{cat.why}}" style="color: #6B6B76; display: grid">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>
+      </span>
+      <button class="ghost" onClick="{{addAll}}" style="margin-left: auto; padding: 6px 12px">Queue all</button>
+    </div>
+    <div style="border: 1px solid #ECECEF; border-radius: 14px; overflow: hidden">
+      <sc-for list="{{items}}" as="it" hint-placeholder-count="3">
+        <div style="border-bottom: 1px solid #F2F2F4">
+          <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px">
+            <button class="{{it.box}}" onClick="{{it.toggle}}" aria-label="Queue {{it.name}}" aria-pressed="{{it.on}}">
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"></path></svg>
+            </button>
+            <div style="flex: 1; min-width: 0">
+              <div style="font-weight: 500">{{it.name}}</div>
+              <div style="font-size: 12px; color: #6B6B76">{{it.detail}}</div>
+            </div>
+            <span class="mono" style="font-size: 13px">{{it.size}}</span>
+            <sc-if value="{{it.hasCopies}}" hint-placeholder-val="{{ false }}">
+              <button class="icon" onClick="{{it.flip}}" aria-label="Show copies" aria-expanded="{{it.open}}">
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+            </sc-if>
+          </div>
+          <sc-if value="{{it.open}}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 0 14px 12px 46px; display: flex; flex-direction: column; gap: 6px">
+              <sc-for list="{{it.copies}}" as="cp" hint-placeholder-count="2">
+                <div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: #FAFAFB; border-radius: 10px">
+                  <span class="mono" style="flex: 1; min-width: 0; font-size: 12px; color: #3F3F46; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{cp.path}}</span>
+                  <button class="{{cp.cls}}" onClick="{{cp.pick}}">{{cp.label}}</button>
+                </div>
+              </sc-for>
+            </div>
+          </sc-if>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <aside aria-label="Queue" style="flex: 1 1 260px; max-width: 340px; min-width: 0; align-self: flex-start; border: 1px solid #ECECEF; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+    <div style="display: flex; align-items: center; justify-content: space-between"><span style="font-weight: 600">Queue</span><span class="mono" style="font-size: 12px; color: #6B6B76">{{queueCount}}</span></div>
+    <sc-if value="{{queueEmpty}}" hint-placeholder-val="{{ true }}">
+      <div style="padding: 24px 8px; text-align: center; font-size: 13px; color: #6B6B76; background: #FAFAFB; border-radius: 10px">Tick items to queue them</div>
+    </sc-if>
+    <sc-for list="{{queue}}" as="qi" hint-placeholder-count="0">
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+        <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{qi.name}}</span>
+        <span class="mono" style="color: #6B6B76">{{qi.size}}</span>
+        <button class="icon" onClick="{{qi.remove}}" aria-label="Remove {{qi.name}}" style="width: 24px; height: 24px; border: 0">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+        </button>
+      </div>
+    </sc-for>
+    <div style="border-top: 1px solid #ECECEF; padding-top: 12px; display: flex; align-items: baseline; justify-content: space-between">
+      <span style="font-size: 12px; color: #6B6B76">Frees</span><span class="rt mono" style="font-size: 24px; font-weight: 600">{{queueTotal}}</span>
+    </div>
+    <sc-if value="{{showMove}}" hint-placeholder-val="{{ false }}">
+      <button class="ghost rb" onClick="{{askMove}}" style="justify-content: center; border-color: transparent; padding: 10px">Move to Trash…</button>
+    </sc-if>
+    <sc-if value="{{confirm}}" hint-placeholder-val="{{ false }}">
+      <div style="background: #FAFAFB; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px">
+        <span>Move {{queueCount}} to Trash?</span>
+        <div style="display: flex; gap: 8px">
+          <button onClick="{{doMove}}" style="flex: 1; border: 0; border-radius: 10px; padding: 8px; background: #0A0A0B; color: #fff; font-weight: 500">Move</button>
+          <button class="ghost" onClick="{{cancelMove}}" style="flex: 1; justify-content: center">Cancel</button>
+        </div>
+      </div>
+    </sc-if>
+    <div style="font-size: 12px; color: #6B6B76; text-align: center">Restore anytime from History</div>
+  </aside>
+</main>
+</sc-if>
+
+<sc-if value="{{isHist}}" hint-placeholder-val="{{ false }}">
+<main style="max-width: 880px; margin: 0 auto; padding: 24px 20px; display: flex; flex-direction: column; gap: 12px">
+  <h2 style="margin: 0 0 4px; font-size: 20px; font-weight: 600; letter-spacing: -0.01em">History</h2>
+  <div style="border: 1px solid #ECECEF; border-radius: 14px; overflow: hidden">
+    <sc-for list="{{history}}" as="h" hint-placeholder-count="5">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid #F2F2F4">
+        <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; background: {{h.iconBg}}; color: #3F3F46">
+          <sc-if value="{{h.isScan}}" hint-placeholder-val="{{ true }}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+          </sc-if>
+          <sc-if value="{{h.isClean}}" hint-placeholder-val="{{ false }}">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></svg>
+          </sc-if>
+        </span>
+        <div style="flex: 1 1 240px; min-width: 0">
+          <div style="font-weight: 500">{{h.title}}</div>
+          <div style="font-size: 12px; color: #6B6B76">{{h.detail}}</div>
+        </div>
+        <span style="font-size: 12px; color: #6B6B76">{{h.when}}</span>
+        <sc-if value="{{h.isScan}}" hint-placeholder-val="{{ true }}">
+          <button class="ghost" style="padding: 6px 12px">Open</button>
+        </sc-if>
+        <sc-if value="{{h.canRestore}}" hint-placeholder-val="{{ false }}">
+          <button class="ghost" onClick="{{h.ask}}" style="padding: 6px 12px">Restore</button>
+        </sc-if>
+        <sc-if value="{{h.asking}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; gap: 6px">
+            <button onClick="{{h.confirm}}" style="border: 0; border-radius: 10px; padding: 6px 12px; background: #0A0A0B; color: #fff; font-weight: 500">Restore to original place</button>
+            <button class="ghost" onClick="{{h.cancel}}" style="padding: 6px 12px">Cancel</button>
+          </div>
+        </sc-if>
+        <sc-if value="{{h.done}}" hint-placeholder-val="{{ false }}">
+          <span style="font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; background: #ECFDF3; color: #067647">Restored</span>
+        </sc-if>
+      </div>
+    </sc-for>
+  </div>
+</main>
+</sc-if>
+
+<sc-if value="{{settings}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 10; background: rgba(10,10,11,.18); display: flex; align-items: flex-start; justify-content: center; padding: 72px 20px">
+  <div role="dialog" aria-modal="true" aria-label="Settings" style="width: 100%; max-width: 520px; background: #fff; border: 1px solid #ECECEF; border-radius: 16px; box-shadow: 0 24px 64px rgba(10,10,11,.18); display: flex; flex-direction: column">
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #ECECEF">
+      <span style="font-size: 16px; font-weight: 600">Settings</span>
+      <button class="icon" onClick="{{closeSettings}}" aria-label="Close settings" style="border: 0"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+    </div>
+    <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 14px">
+      <div style="font-size: 12px; font-weight: 600; color: #6B6B76">Scan</div>
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="flex: 1; font-weight: 500">Smart scope <span title="Skips system folders and caches that can't be cleaned safely." style="color: #A1A1AA; font-weight: 400; cursor: help">ⓘ</span></span>
+        <button class="{{smartCls}}" role="switch" aria-checked="{{smart}}" aria-label="Smart scope" onClick="{{toggleSmart}}"></button>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="flex: 1; font-weight: 500">Exclusions <span title="Skipped in every future scan." style="color: #A1A1AA; font-weight: 400; cursor: help">ⓘ</span></span>
+          <button class="ghost" onClick="{{addExcl}}" style="padding: 5px 10px; font-size: 13px">+ Folder</button>
+          <button class="ghost" onClick="{{addExcl}}" style="padding: 5px 10px; font-size: 13px">+ File</button>
+        </div>
+        <div style="border: 1px solid #ECECEF; border-radius: 12px; overflow: hidden">
+          <sc-for list="{{excl}}" as="ex" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-bottom: 1px solid #F2F2F4; font-size: 13px">
+              <span style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ex.path}}</span>
+              <button class="icon" onClick="{{ex.remove}}" aria-label="Remove {{ex.path}}" style="width: 24px; height: 24px; border: 0"><svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"></path></svg></button>
+            </div>
+          </sc-for>
+          <sc-if value="{{exclEmpty}}" hint-placeholder-val="{{ false }}">
+            <div style="padding: 12px; font-size: 13px; color: #6B6B76; text-align: center">Nothing excluded</div>
+          </sc-if>
+        </div>
+      </div>
+      <div style="height: 1px; background: #ECECEF; margin: 2px 0"></div>
+      <div style="font-size: 12px; font-weight: 600; color: #6B6B76">Duplicate analysis</div>
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="flex: 1; font-weight: 500">Analyze after each scan</span>
+        <button class="{{autoCls}}" role="switch" aria-checked="{{autoAnalyze}}" aria-label="Analyze after each scan" onClick="{{toggleAuto}}"></button>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <span style="flex: 1; font-weight: 500">Image workers <span title="More workers compare similar photos faster but use more CPU." style="color: #A1A1AA; font-weight: 400; cursor: help">ⓘ</span></span>
+        <div role="group" aria-label="Image workers" style="display: flex; gap: 2px; padding: 3px; background: #F4F4F5; border-radius: 10px">
+          <sc-for list="{{workers}}" as="w" hint-placeholder-count="4">
+            <button class="{{w.cls}}" onClick="{{w.pick}}" style="padding: 4px 12px">{{w.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <button class="ghost" onClick="{{runAnalysis}}" style="justify-content: center">{{analysisLabel}}</button>
+      <div style="height: 1px; background: #ECECEF; margin: 2px 0"></div>
+      <div style="font-size: 12px; font-weight: 600; color: #6B6B76">About</div>
+      <div style="display: flex; align-items: center; gap: 8px">
+        <span style="flex: 1"><span style="font-weight: 500">Clinical</span> <span class="mono" style="color: #6B6B76">v0.4.2</span></span>
+        <button class="{{updCls}}" onClick="{{checkUpdate}}" style="padding: 6px 12px; font-size: 13px; border-color: transparent">{{updLabel}}</button>
+      </div>
+    </div>
+    <div style="display: flex; justify-content: flex-end; padding: 12px 20px; border-top: 1px solid #ECECEF">
+      <button onClick="{{closeSettings}}" style="border: 0; border-radius: 10px; padding: 8px 18px; background: #0A0A0B; color: #fff; font-weight: 500">Done</button>
+    </div>
+  </div>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+// file: [path, kind, GB, type, modified, last opened, created]
+const FOLDERS = {
+  lib: { name: 'Library', gb: 142, path: '~/Library', count: '318k files', bg: '#EEF0FF', files: [['Caches/com.apple.Safari', 'Cache', 24.1, 'cache', '2026-12-11', '2026-12-11', '2023-03-02'], ['Containers/Docker/Data.raw', 'Disk image', 19.8, 'app', '2026-12-10', '2026-12-10', '2024-06-18'], ['Application Support/Steam', 'App data', 16.2, 'app', '2026-09-14', '2026-09-14', '2022-11-30'], ['Developer/Xcode/DerivedData', 'Build cache', 11.4, 'cache', '2026-12-09', '2026-12-09', '2024-01-08'], ['Mail/V10', 'Mail', 6.3, 'doc', '2026-12-11', '2026-12-11', '2021-05-20']] },
+  dev: { name: 'Developer', gb: 98, path: '~/Developer', count: '412k files', bg: '#FDEEF6', files: [['projects/ml-lab/checkpoints', 'Model', 14.6, 'dev', '2026-08-03', '2026-08-03', '2026-02-11'], ['android/avd/Pixel_8.avd', 'Emulator', 8.9, 'app', '2026-04-12', '2026-04-12', '2025-10-01'], ['projects/game/target', 'Build output', 5.2, 'cache', '2026-11-28', '2026-11-28', '2025-07-19'], ['projects/web/node_modules', 'Dependencies', 3.2, 'dev', '2026-12-05', '2026-12-05', '2025-03-22']] },
+  mov: { name: 'Movies', gb: 54, path: '~/Movies', count: '96 files', bg: '#FFF1E6', files: [['Final Cut Library.fcpbundle', 'Project', 21.0, 'video', '2026-06-21', '2026-06-21', '2026-05-30'], ['Trip to Chiang Mai.mov', 'Video', 12.8, 'video', '2026-02-14', '2026-03-01', '2026-02-14'], ['Screen Recording 2026-04-02.mov', 'Video', 4.4, 'video', '2026-04-02', '2026-04-02', '2026-04-02']] },
+  pic: { name: 'Pictures', gb: 31, path: '~/Pictures', count: '41k files', bg: '#E8F8F1', files: [['Photos Library.photoslibrary', 'Photo library', 27.3, 'image', '2026-12-10', '2026-12-10', '2020-09-12'], ['Exports/wedding-raw.zip', 'Archive', 2.1, 'archive', '2025-11-08', '2025-11-08', '2025-11-08']] },
+  dl: { name: 'Downloads', gb: 22, path: '~/Downloads', count: '1.2k files', bg: '#EAF3FF', files: [['Xcode_17.xip', 'Installer', 8.1, 'archive', '2026-09-20', '2026-09-20', '2026-09-20'], ['ubuntu-26.04-arm64.iso', 'Disk image', 3.4, 'archive', '2026-01-05', '2026-01-05', '2026-01-05'], ['dataset-sample.parquet', 'Data', 1.2, 'doc', '2026-10-30', '2026-11-02', '2026-10-30']] },
+  doc: { name: 'Documents', gb: 12, path: '~/Documents', count: '8.4k files', bg: '#F3EEFF', files: [['Thesis/figures', 'Folder', 1.8, 'image', '2026-05-18', '2026-07-02', '2025-12-01'], ['Taxes 2025.pdf', 'PDF', 0.014, 'doc', '2026-03-28', '2026-04-10', '2026-03-28']] },
+  mus: { name: 'Music', gb: 6, path: '~/Music', count: '2.1k files', bg: '#FFF9DB', files: [['Logic/Project Alpha.logicx', 'Project', 3.9, 'audio', '2026-10-11', '2026-10-11', '2026-01-20']] }
+};
+const TYPES = [['video', 'Video'], ['image', 'Images'], ['audio', 'Audio'], ['doc', 'Documents'], ['archive', 'Archives'], ['app', 'App data'], ['cache', 'Caches'], ['dev', 'Developer']];
+const COLS = [['size', 'Size'], ['share', 'Share of space'], ['kind', 'Kind'], ['modified', 'Modified'], ['opened', 'Last opened'], ['created', 'Created'], ['ext', 'Extension'], ['location', 'Location']];
+const DEFAULT_COLS = { size: true, share: true, kind: true, modified: true, opened: false, created: false, ext: false, location: false };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const fmtDate = (d) => d === '2026-12-11' ? 'Today' : MONTHS[+d.slice(5, 7) - 1] + ' ' + (+d.slice(8)) + ', ' + d.slice(0, 4);
+const baseName = (p) => p.split('/').pop();
+const RISK = {
+  Safe: { bg: '#ECFDF3', fg: '#067647', dot: '#22C55E' },
+  Rebuilds: { bg: '#EFF4FF', fg: '#1D4ED8', dot: '#6E8BFF' },
+  Check: { bg: '#FFF6E5', fg: '#B54708', dot: '#F59E0B' }
+};
+const CATS = [
+  { id: 'dup', label: 'Duplicates', risk: 'Safe', why: 'Byte-for-byte identical. You pick the copy to keep.', items: [
+    { id: 'd1', name: 'Final Cut Library.fcpbundle', detail: '2 copies', gb: 21.0, copies: ['~/Movies/Final Cut Library.fcpbundle', '~/Desktop/Archive/Final Cut Library.fcpbundle'] },
+    { id: 'd2', name: 'Xcode_17.xip', detail: '2 copies', gb: 8.1, copies: ['~/Downloads/Xcode_17.xip', '~/Desktop/old/Xcode_17.xip'] },
+    { id: 'd3', name: 'wedding-raw.zip', detail: '3 copies', gb: 4.2, copies: ['~/Pictures/Exports/wedding-raw.zip', '~/Downloads/wedding-raw.zip', '~/Documents/wedding-raw (1).zip'] }] },
+  { id: 'cache', label: 'Dev caches', risk: 'Rebuilds', why: 'Build output and caches your tools recreate on demand.', items: [
+    { id: 'c1', name: 'Xcode DerivedData', detail: '~/Library/Developer/Xcode', gb: 11.4 },
+    { id: 'c2', name: 'node_modules × 6', detail: '~/Developer/projects', gb: 6.1 },
+    { id: 'c3', name: 'Rust target/ × 3', detail: '~/Developer/projects', gb: 5.2 }] },
+  { id: 'sim', label: 'Similar photos', risk: 'Check', why: 'Look alike but are not identical. Compare before queueing.', items: [
+    { id: 's1', name: 'Burst · 14 photos', detail: 'Nov 2, 2026', gb: 1.4 },
+    { id: 's2', name: 'Edited + original · 22 pairs', detail: '~/Pictures/Exports', gb: 1.1 },
+    { id: 's3', name: 'Screenshots · 9 near-copies', detail: '~/Desktop', gb: 0.6 }] },
+  { id: 'big', label: 'Large & old', risk: 'Check', why: 'Over 1 GB and not opened in 6 months.', items: [
+    { id: 'b1', name: 'Pixel_8.avd', detail: 'Opened 8 months ago', gb: 8.9 },
+    { id: 'b2', name: 'Screen Recording 2026-04-02.mov', detail: 'Opened 8 months ago', gb: 4.4 },
+    { id: 'b3', name: 'ubuntu-26.04-arm64.iso', detail: 'Opened 11 months ago', gb: 3.4 }] },
+  { id: 'empty', label: 'Empty folders', risk: 'Safe', why: 'Folders with nothing inside.', items: [
+    { id: 'e1', name: '214 empty folders', detail: 'Across Home', gb: 0 }] }
+];
+const ALL = {};
+CATS.forEach((c) => c.items.forEach((it) => { ALL[it.id] = it; }));
+Object.keys(FOLDERS).forEach((k) => FOLDERS[k].files.forEach((x, i) => { ALL['f:' + k + ':' + i] = { name: x[0].split('/').pop(), gb: x[2] }; }));
+const fmt = (gb) => gb >= 1 ? gb.toFixed(1) + ' GB' : gb > 0 ? Math.round(gb * 1000) + ' MB' : '—';
+const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+const EXCL_SAMPLES = ['~/Movies/Final Cut Library.fcpbundle', '~/Developer/android', '~/Downloads/keep', '~/Documents/Taxes 2025.pdf'];
+const CAN_GO = fmt(sum(CATS.map((c) => sum(c.items.map((it) => it.gb)))));
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tab: 'space', folder: 'lib', file: null, q: '', cat: 'dup', open: 'd1', keep: {}, queue: [], confirm: false, scanning: false, info: false, restoring: null, restored: [], settings: false, smart: true, autoAnalyze: true, workers: 'Auto', analyzing: false, excl: ['~/Library/Containers/com.docker.docker', '~/.Trash', '~/Pictures/Photos Library.photoslibrary'],
+      scope: 'here', type: 'all', sort: { key: 'size', dir: 'desc' }, cols: { ...DEFAULT_COLS }, colsOpen: false, trashAsk: null, trashed: [], upd: 'idle',
+      history: [
+        { id: 'h1', kind: 'clean', title: 'Moved 6 items to Trash', detail: 'Freed 9.2 GB', when: 'Today, 14:02', restorable: true },
+        { id: 'h2', kind: 'scan', title: 'Scanned Home', detail: '1.2M files · 369 GB · 2 min', when: 'Today, 13:58' },
+        { id: 'h3', kind: 'scan', title: 'Scanned ~/Developer', detail: '412k files · 98 GB', when: 'Yesterday' },
+        { id: 'h4', kind: 'clean', title: 'Moved node_modules × 4 to Trash', detail: 'Freed 3.8 GB', when: 'Dec 8', restorable: true },
+        { id: 'h5', kind: 'scan', title: 'Scan cancelled', detail: 'Partial · 61 GB indexed', when: 'Dec 2' }] };
+  }
+  componentWillUnmount() { clearTimeout(this._t); clearTimeout(this._a); clearTimeout(this._u); }
+  renderVals() {
+    const s = this.state;
+    const set = (p) => this.setState(p);
+    const toggle = (id) => set({ queue: s.queue.includes(id) ? s.queue.filter((x) => x !== id) : [...s.queue, id], confirm: false });
+    const q = s.q.trim().toLowerCase();
+    const f = FOLDERS[s.folder];
+
+    const scopeAll = s.scope === 'all' || !!q;
+    const base = [];
+    Object.keys(FOLDERS).forEach((k) => FOLDERS[k].files.forEach((x, i) => {
+      const id = 'f:' + k + ':' + i;
+      if (s.trashed.includes(id) || (!scopeAll && k !== s.folder)) return;
+      if (q && !(x[0] + ' ' + x[1] + ' ' + FOLDERS[k].name).toLowerCase().includes(q)) return;
+      base.push({ id, k, x });
+    }));
+    const typeCount = {};
+    base.forEach((r) => { typeCount[r.x[3]] = (typeCount[r.x[3]] || 0) + 1; });
+    const shown = s.type === 'all' ? base : base.filter((r) => r.x[3] === s.type);
+    const sortKey = { name: (r) => baseName(r.x[0]).toLowerCase(), size: (r) => r.x[2], kind: (r) => r.x[1], modified: (r) => r.x[4], opened: (r) => r.x[5], created: (r) => r.x[6] }[s.sort.key];
+    shown.sort((a, b) => { const A = sortKey(a), B = sortKey(b); return (A < B ? -1 : A > B ? 1 : 0) * (s.sort.dir === 'asc' ? 1 : -1); });
+    const scopeGb = scopeAll ? 369 : f.gb;
+    const rows = shown.map(({ id, k, x }) => {
+      const name = baseName(x[0]);
+      const full = FOLDERS[k].path + '/' + x[0];
+      const pct = x[2] / scopeGb * 100;
+      return { name, sub: s.cols.location ? '' : full, size: fmt(x[2]), pct: Math.max(pct, 1).toFixed(1) + '%', pctLabel: pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%',
+        kind: x[1], modified: fmtDate(x[4]), opened: fmtDate(x[5]), created: fmtDate(x[6]), ext: name.includes('.') ? '.' + name.split('.').pop() : '—', location: full.slice(0, full.length - name.length - 1) || '~',
+        cls: s.file === id ? 'row on' : 'row', pick: () => set({ file: id, folder: k }), trash: (e) => { e.stopPropagation(); set({ trashAsk: id }); } };
+    });
+    const sortBy = {}; const arrow = {};
+    ['name', 'size', 'kind', 'modified', 'opened', 'created'].forEach((key) => {
+      const on = s.sort.key === key;
+      arrow[key] = on ? (s.sort.dir === 'asc' ? '↑' : '↓') : '';
+      sortBy[key] = () => set({ sort: on ? { key, dir: s.sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' || key === 'kind' ? 'asc' : 'desc' } });
+    });
+    const types = [{ label: 'All', count: base.length, cls: s.type === 'all' ? 'chip on' : 'chip', pick: () => set({ type: 'all' }) }]
+      .concat(TYPES.filter(([k]) => typeCount[k] || s.type === k).map(([k, label]) => ({ label, count: typeCount[k] || 0, cls: s.type === k ? 'chip on' : 'chip', pick: () => set({ type: k }) })));
+    const csv = () => {
+      const lines = [['Name', 'Path', 'Size (GB)', 'Kind', 'Modified', 'Last opened', 'Created']]
+        .concat(shown.map(({ k, x }) => [baseName(x[0]), FOLDERS[k].path + '/' + x[0], x[2], x[1], x[4], x[5], x[6]]))
+        .map((l) => l.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([lines], { type: 'text/csv' }));
+      a.download = 'clinical-files.csv';
+      a.click();
+    };
+    const trashing = s.trashAsk ? ALL[s.trashAsk] : null;
+
+    let insp;
+    if (s.file) {
+      const [, k, i] = s.file.split(':');
+      const x = FOLDERS[k].files[+i];
+      const queued = s.queue.includes(s.file);
+      insp = { title: x[0].split('/').pop(), path: FOLDERS[k].path + '/' + x[0], size: fmt(x[2]), kindLabel: 'Kind', kind: x[1], share: (x[2] / 3.69).toFixed(1) + '%', bg: FOLDERS[k].bg, isFile: true,
+        queueLabel: queued ? 'In clean-up queue ✓' : 'Add to clean up', toggle: () => toggle(s.file) };
+    } else {
+      insp = { title: f.name, path: f.path, size: fmt(f.gb), kindLabel: 'Files', kind: f.count, share: Math.round(f.gb / 3.69) + '%', bg: f.bg, isFile: false };
+    }
+    const tc = {}; const pick = {};
+    Object.keys(FOLDERS).forEach((k) => { tc[k] = !q && s.folder === k && !s.file ? 'rb' : ''; pick[k] = () => set({ folder: k, file: null, q: '', scope: 'here' }); });
+
+    const cat = CATS.find((c) => c.id === s.cat);
+    const keepOf = (id) => s.keep[id] || 0;
+    const items = cat.items.map((it) => ({
+      name: it.name, detail: it.detail, size: it.gb ? fmt(it.gb) : '', on: s.queue.includes(it.id), box: s.queue.includes(it.id) ? 'box on' : 'box',
+      toggle: () => toggle(it.id), hasCopies: !!it.copies, open: s.open === it.id, flip: () => set({ open: s.open === it.id ? null : it.id }),
+      copies: (it.copies || []).map((p, j) => ({ path: p, label: keepOf(it.id) === j ? 'Keeping' : 'Keep', cls: keepOf(it.id) === j ? 'keep on' : 'keep', pick: () => set({ keep: { ...s.keep, [it.id]: j } }) }))
+    }));
+    const cats = CATS.map((c) => ({ label: c.label, size: c.id === 'empty' ? '214' : fmt(sum(c.items.map((it) => it.gb))), cls: c.id === s.cat ? 'cat on' : 'cat', dot: RISK[c.risk].dot, pick: () => set({ cat: c.id }) }));
+    const total = sum(s.queue.map((id) => ALL[id].gb));
+    const n = s.queue.length;
+
+    const history = s.history.map((h) => ({ ...h, isScan: h.kind === 'scan', isClean: h.kind === 'clean', iconBg: h.kind === 'scan' ? '#F4F4F5' : '#FDEEF6',
+      canRestore: !!h.restorable && !s.restored.includes(h.id) && s.restoring !== h.id, asking: s.restoring === h.id, done: s.restored.includes(h.id),
+      ask: () => set({ restoring: h.id }), confirm: () => set({ restored: [...s.restored, h.id], restoring: null }), cancel: () => set({ restoring: null }) }));
+
+    return {
+      isSpace: s.tab === 'space', isClean: s.tab === 'clean', isHist: s.tab === 'history',
+      segSpace: s.tab === 'space' ? 'seg on' : 'seg', segClean: s.tab === 'clean' ? 'seg on' : 'seg', segHist: s.tab === 'history' ? 'seg on' : 'seg',
+      goSpace: () => set({ tab: 'space' }), goClean: () => set({ tab: 'clean' }), goHist: () => set({ tab: 'history' }),
+      q: s.q, onQ: (e) => set({ q: e.target.value, tab: 'space' }),
+      scanning: s.scanning, scanLabel: s.scanning ? 'Scanning…' : 'Scan',
+      scan: () => { if (s.scanning) return; set({ scanning: true }); clearTimeout(this._t); this._t = setTimeout(() => this.setState({ scanning: false }), 2600); },
+      info: s.info, toggleInfo: () => set({ info: !s.info }),
+      settings: s.settings, openSettings: () => set({ settings: true, info: false }), closeSettings: () => set({ settings: false }),
+      smart: s.smart, smartCls: s.smart ? 'sw on' : 'sw', toggleSmart: () => set({ smart: !s.smart }),
+      autoAnalyze: s.autoAnalyze, autoCls: s.autoAnalyze ? 'sw on' : 'sw', toggleAuto: () => set({ autoAnalyze: !s.autoAnalyze }),
+      workers: ['Auto', '2', '4', '8'].map((w) => ({ label: w, cls: s.workers === w ? 'seg on' : 'seg', pick: () => set({ workers: w }) })),
+      excl: s.excl.map((p) => ({ path: p, remove: () => set({ excl: s.excl.filter((x) => x !== p) }) })), exclEmpty: s.excl.length === 0,
+      addExcl: () => { const next = EXCL_SAMPLES.find((p) => !s.excl.includes(p)); if (next) set({ excl: [...s.excl, next] }); },
+      analysisLabel: s.analyzing ? 'Analyzing…' : 'Run analysis now',
+      runAnalysis: () => { if (s.analyzing) return; set({ analyzing: true }); clearTimeout(this._a); this._a = setTimeout(() => this.setState({ analyzing: false }), 2200); },
+      canGo: CAN_GO, folderName: f.name, tc, pick, rows, insp,
+      tableTitle: q ? 'Matches for “' + s.q.trim() + '”' : 'Files', rowCount: rows.length + (rows.length === 1 ? ' item' : ' items'), noRows: rows.length === 0,
+      scopeHereCls: scopeAll ? 'seg' : 'seg on', scopeAllCls: scopeAll ? 'seg on' : 'seg', setHere: () => set({ scope: 'here', q: '' }), setAll: () => set({ scope: 'all' }),
+      types, sortBy, arrow, cols: s.cols, shareLabel: scopeAll ? '% of Home' : '% of ' + f.name, exportCsv: csv,
+      colsOpen: s.colsOpen, toggleCols: () => set({ colsOpen: !s.colsOpen }), resetCols: () => set({ cols: { ...DEFAULT_COLS } }),
+      colOptions: COLS.map(([k, label]) => ({ label, on: !!s.cols[k], box: s.cols[k] ? 'box on' : 'box', toggle: () => set({ cols: { ...s.cols, [k]: !s.cols[k] } }) })),
+      trashAsk: !!trashing, trashName: trashing ? trashing.name : '', trashSize: trashing ? fmt(trashing.gb) : '', cancelTrash: () => set({ trashAsk: null }),
+      doTrash: () => set({ trashed: [...s.trashed, s.trashAsk], trashAsk: null, file: s.file === s.trashAsk ? null : s.file, queue: s.queue.filter((x) => x !== s.trashAsk),
+        history: [{ id: 'h' + Date.now(), kind: 'clean', title: 'Moved ' + trashing.name + ' to Trash', detail: 'Freed ' + fmt(trashing.gb), when: 'Just now', restorable: true }, ...s.history] }),
+      updLabel: s.upd === 'checking' ? 'Checking…' : s.upd === 'latest' ? 'Up to date ✓' : 'Check for updates', updCls: s.upd === 'idle' ? 'ghost rb' : 'ghost',
+      checkUpdate: () => { if (s.upd === 'checking') return; set({ upd: 'checking' }); clearTimeout(this._u); this._u = setTimeout(() => this.setState({ upd: 'latest' }), 1500); },
+      cats, cat: { label: cat.label, risk: cat.risk, why: cat.why, chipBg: RISK[cat.risk].bg, chipFg: RISK[cat.risk].fg }, items,
+      addAll: () => set({ queue: [...new Set([...s.queue, ...cat.items.map((it) => it.id)])], confirm: false }),
+      queue: s.queue.map((id) => ({ name: ALL[id].name, size: fmt(ALL[id].gb), remove: () => toggle(id) })),
+      queueEmpty: n === 0, queueCount: n + (n === 1 ? ' item' : ' items'), queueTotal: fmt(total),
+      showMove: n > 0 && !s.confirm, confirm: s.confirm, askMove: () => set({ confirm: true }), cancelMove: () => set({ confirm: false }),
+      doMove: () => set({ queue: [], confirm: false, history: [{ id: 'h' + Date.now(), kind: 'clean', title: 'Moved ' + n + (n === 1 ? ' item' : ' items') + ' to Trash', detail: 'Freed ' + fmt(total), when: 'Just now', restorable: true }, ...s.history] }),
+      history
+    };
+  }
+}
+</script>
+</body>
+</html>

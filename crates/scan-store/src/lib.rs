@@ -70,6 +70,8 @@ pub struct FileFilter {
     pub modified_before: Option<SystemTime>,
     pub sort: FileSort,
     pub duplicates_only: bool,
+    /// Only files beneath this folder.
+    pub folder: Option<PathBuf>,
 }
 
 /// A duplicate or similar-image group, summarized for the review list.
@@ -384,6 +386,7 @@ impl ScanStore {
             FileSort::Oldest => "modified_unix_seconds IS NULL, 6, 7, 3 DESC, 1",
             FileSort::Name => "2 COLLATE NOCASE, 3 DESC, 1",
         };
+        let (folder_start, folder_end) = filter.folder.as_deref().map(subtree_keys).unzip();
         let query = format!("{query}ORDER BY {order}\nLIMIT :limit OFFSET :offset");
         let mut statement = self.0.prepare_cached(&query)?;
         statement
@@ -394,6 +397,8 @@ impl ScanStore {
                     ":file_type": filter.file_type.unwrap_or(""),
                     ":modified_before": modified_before,
                     ":modified_before_nanos": modified_before_nanos,
+                    ":folder_start": folder_start,
+                    ":folder_end": folder_end,
                     ":limit": limit,
                     ":offset": sqlite_integer(offset)?
                 },
@@ -563,7 +568,7 @@ impl ScanStore {
     ) -> rusqlite::Result<()> {
         let query = format!("{LIST_FILES}ORDER BY 3 DESC, 1");
         let mut statement = self.0.prepare_cached(&query)?;
-        let mut rows = statement.query(named_params! {":scan_id": scan_id, ":search": "", ":file_type": "", ":modified_before": Option::<i64>::None, ":modified_before_nanos": Option::<u32>::None})?;
+        let mut rows = statement.query(named_params! {":scan_id": scan_id, ":search": "", ":file_type": "", ":modified_before": Option::<i64>::None, ":modified_before_nanos": Option::<u32>::None, ":folder_start": Option::<Vec<u8>>::None, ":folder_end": Option::<Vec<u8>>::None})?;
         while let Some(row) = rows.next()? {
             let file = file_record(row)?;
             if let Some(candidate) = cleanup_candidate(&file, scanned_at) {
@@ -683,14 +688,7 @@ impl ScanStore {
 
         let mut children: HashMap<OsString, ChildTotals> = HashMap::new();
         let mut types: HashMap<&'static str, FileTypeTotal> = HashMap::new();
-        // Every path beneath `folder` starts with its encoded form plus a separator, so a key
-        // range on the primary key reads only those rows. The separator's last encoded byte is
-        // never 0xFF, so incrementing it gives the exclusive upper bound.
-        let lower = encode_path(&folder.join(""));
-        let mut upper = lower.clone();
-        if let Some(last) = upper.last_mut() {
-            *last += 1;
-        }
+        let (lower, upper) = subtree_keys(folder);
         let mut statement = self.0.prepare_cached(
             "SELECT path_key, logical_bytes FROM files
              WHERE scan_id = ?1 AND path_key >= ?2 AND path_key < ?3",
@@ -758,11 +756,7 @@ impl ScanStore {
         folder: &Path,
         min_bytes: u64,
     ) -> rusqlite::Result<SpaceNode> {
-        let lower = encode_path(&folder.join(""));
-        let mut upper = lower.clone();
-        if let Some(last) = upper.last_mut() {
-            *last += 1;
-        }
+        let (lower, upper) = subtree_keys(folder);
         // Rows come in key order, so everything beneath a folder arrives together: the
         // folders the current row is inside form a stack, and a folder is finished as soon
         // as a row arrives from outside it.
@@ -1193,4 +1187,17 @@ fn optional_unsigned(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<u6
 fn unsigned_integer(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(column)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+}
+
+/// The key range holding every path beneath `folder`. Each such path starts with the
+/// folder's encoded form plus a separator, so a range on the primary key reads only those
+/// rows. The separator's last encoded byte is never 0xFF, so incrementing it gives the
+/// exclusive upper bound.
+fn subtree_keys(folder: &Path) -> (Vec<u8>, Vec<u8>) {
+    let lower = encode_path(&folder.join(""));
+    let mut upper = lower.clone();
+    if let Some(last) = upper.last_mut() {
+        *last += 1;
+    }
+    (lower, upper)
 }

@@ -1,4 +1,4 @@
-//! Off-screen UI smoke run: scans a synthetic folder, opens every page in both themes,
+//! Off-screen UI smoke run: scans a synthetic folder, opens every tab,
 //! checks Space Map, and saves screenshots for review. It renders into a Metal texture,
 //! so it needs no screen recording permission.
 //!
@@ -13,19 +13,16 @@ use std::time::Duration;
 
 use gpui::{AnyWindowHandle, AppContext as _, VisualTestAppContext, WindowHandle, px, size};
 
-use super::{Page, Workspace, theme::AppTheme};
+use super::clinical::Tab;
+use super::{Page, Workspace};
 
-const PAGES: [(Page, &str); 7] = [
-    (Page::Overview, "overview"),
-    (Page::SpaceMap, "space-map"),
-    (Page::Results, "results"),
-    (Page::Review, "review"),
-    (Page::History, "history"),
-    (Page::Cleanup, "cleanup-queue"),
-    (Page::Recovery, "recovery"),
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Space, "space"),
+    (Tab::CleanUp, "clean-up"),
+    (Tab::History, "history"),
 ];
 
-/// Runs the smoke check and writes `<theme>-<page>.png` files into `shots`.
+/// Runs the smoke check and writes `<tab>.png` files into `shots`.
 /// Refuses to run unless `STORAGE_CLINIC_DATA_DIR` points away from the real app data.
 pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     if std::env::var_os("STORAGE_CLINIC_DATA_DIR").is_none_or(|data| data.is_empty()) {
@@ -61,10 +58,17 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         "accepting the terms is saved",
     )?;
     settle(&mut cx);
+    // Before any scan the tabs show the drop area.
+    capture(&mut cx, window.into(), &shots.join("start.png"))?;
 
     window.update(&mut cx, |workspace, _, cx| {
         workspace.scan_again(root.clone(), cx)
     })?;
+    cx.run_until_parked();
+    // While it indexes, the content shows the loading screen.
+    if window.update(&mut cx, |workspace, _, _| workspace.scan.active.is_some())? {
+        capture(&mut cx, window.into(), &shots.join("scanning.png"))?;
+    }
     let mut finished = false;
     for _ in 0..600 {
         settle(&mut cx);
@@ -131,46 +135,53 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         cx.notify();
     })?;
 
-    for theme in AppTheme::ALL {
-        window.update(&mut cx, |workspace, _, cx| {
-            use_theme(workspace, theme, cx);
-        })?;
-        for (page, name) in PAGES {
-            window.update(&mut cx, |workspace, _, cx| {
-                workspace.show_page(page);
-                workspace.load_page(page, cx);
-            })?;
+    for (tab, name) in TABS {
+        window.update(&mut cx, |workspace, _, cx| workspace.open_tab(tab, cx))?;
+        settle(&mut cx);
+        capture(&mut cx, window.into(), &shots.join(format!("{name}.png")))?;
+        if tab == Tab::Space {
+            // Wheel down over the page: the map, table and details must stay reachable.
+            cx.simulate_event(
+                window.into(),
+                gpui::ScrollEvent {
+                    position: gpui::point(px(420.0), px(560.0)),
+                    delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -40.0)),
+                    ..Default::default()
+                },
+            );
             settle(&mut cx);
-            let file = shots.join(format!("{}-{name}.png", slug(theme.label())));
-            capture(&mut cx, window.into(), &file)?;
-            if page == Page::SpaceMap {
-                // Wheel down over the list (Workbench) or the map panel (Amber Deck): a long
-                // folder must scroll so the rest of the page stays reachable.
-                cx.simulate_event(
-                    window.into(),
-                    gpui::ScrollEvent {
-                        position: gpui::point(px(420.0), px(560.0)),
-                        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, -40.0)),
-                        ..Default::default()
-                    },
-                );
-                settle(&mut cx);
-                let file = shots.join(format!("{}-{name}-scrolled.png", slug(theme.label())));
-                capture(&mut cx, window.into(), &file)?;
-            }
+            capture(
+                &mut cx,
+                window.into(),
+                &shots.join(format!("{name}-scrolled.png")),
+            )?;
         }
     }
+    for (open, name) in [(true, "settings"), (false, "how-it-works")] {
+        window.update(&mut cx, |workspace, _, cx| {
+            workspace.settings_open = open;
+            workspace.info_open = !open;
+            cx.notify();
+        })?;
+        settle(&mut cx);
+        capture(&mut cx, window.into(), &shots.join(format!("{name}.png")))?;
+    }
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.settings_open = false;
+        workspace.info_open = false;
+        cx.notify();
+    })?;
 
-    // Buttons that open another page land in the Amber Deck panel that hosts it.
+    // A button that opens a page lands on the tab that shows it.
     let routed = window.update(&mut cx, |workspace, _, _| {
         workspace.show_page(Page::Review);
-        let review = workspace.deck_left;
-        workspace.show_page(Page::Results);
-        (review, workspace.deck_right, workspace.deck_left)
+        let review = workspace.tab;
+        workspace.show_page(Page::Recovery);
+        (review, workspace.tab)
     })?;
     ensure(
-        routed == (Page::Review, Page::Results, Page::Review),
-        "Review opens on the left and Results on the right",
+        routed == (Tab::CleanUp, Tab::History),
+        "Review opens Clean up and Recovery opens History",
     )?;
     window.update(&mut cx, |workspace, _, cx| {
         workspace.show_page(Page::SpaceMap);
@@ -205,19 +216,15 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         "choosing Movies opens it",
     )?;
     settle(&mut cx);
-    let (opened, years) = window.update(&mut cx, |workspace, _, _| {
+    let opened = window.update(&mut cx, |workspace, _, _| {
         let map = &workspace.space_map;
-        (
-            map.summary.as_ref().map(|summary| summary.entries.len()),
-            map.years.len(),
-        )
+        map.summary.as_ref().map(|summary| summary.entries.len())
     })?;
     ensure(
         opened == Some(2),
         &format!("Movies holds two entries, found {opened:?}"),
     )?;
-    ensure(years > 0, "the footer's year chart has data")?;
-    capture(&mut cx, window.into(), &shots.join("amber-deck-movies.png"))?;
+    capture(&mut cx, window.into(), &shots.join("movies.png"))?;
 
     // Searching from the scan root lights up the matching box deep inside Movies.
     window.update(&mut cx, |workspace, _, cx| {
@@ -228,7 +235,7 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         }
     })?;
     settle(&mut cx);
-    capture(&mut cx, window.into(), &shots.join("amber-deck-search.png"))?;
+    capture(&mut cx, window.into(), &shots.join("search.png"))?;
     window.update(&mut cx, |workspace, _, cx| {
         workspace.space_map.search_for("");
         cx.notify();
@@ -247,11 +254,7 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         preview == Ok(Some(2)),
         &format!("the Trash preview lists Movies' two files: {preview:?}"),
     )?;
-    capture(
-        &mut cx,
-        window.into(),
-        &shots.join("amber-deck-trash-preview.png"),
-    )?;
+    capture(&mut cx, window.into(), &shots.join("trash-preview.png"))?;
     window.update(&mut cx, |workspace, _, cx| {
         workspace.trash = None;
         cx.notify();
@@ -269,11 +272,7 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     })?;
     ensure(shown, "the Details button opens the file details dialog")?;
     settle(&mut cx);
-    capture(
-        &mut cx,
-        window.into(),
-        &shots.join("amber-deck-file-details.png"),
-    )?;
+    capture(&mut cx, window.into(), &shots.join("file-details.png"))?;
     window.update(&mut cx, |workspace, _, cx| {
         workspace.file_action(super::results::RowAction::Trash, 0, cx);
     })?;
@@ -293,36 +292,26 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         cx.notify();
     })?;
 
-    // Review's other tabs, in both themes.
-    for theme in AppTheme::ALL {
-        for (kind, name) in [
-            (
-                super::review::ReviewKind::CleanupCandidates,
-                "review-candidates",
-            ),
-            (
-                super::review::ReviewKind::EmptyFolders,
-                "review-empty-folders",
-            ),
-        ] {
-            window.update(&mut cx, |workspace, _, cx| {
-                use_theme(workspace, theme, cx);
-                workspace.show_page(Page::Review);
-                workspace.load_page(Page::Review, cx);
-                workspace.review.show(kind, cx);
-            })?;
-            settle(&mut cx);
-            let file = shots.join(format!("{}-{name}.png", slug(theme.label())));
-            capture(&mut cx, window.into(), &file)?;
-        }
+    // Review's other findings.
+    for (kind, name) in [
+        (
+            super::review::ReviewKind::CleanupCandidates,
+            "review-candidates",
+        ),
+        (
+            super::review::ReviewKind::EmptyFolders,
+            "review-empty-folders",
+        ),
+    ] {
+        window.update(&mut cx, |workspace, _, cx| {
+            workspace.show_page(Page::Review);
+            workspace.load_page(Page::Review, cx);
+            workspace.review.show(kind, cx);
+        })?;
+        settle(&mut cx);
+        capture(&mut cx, window.into(), &shots.join(format!("{name}.png")))?;
     }
     Ok(())
-}
-
-/// Switches theme the way the theme menu does.
-fn use_theme(workspace: &mut Workspace, theme: AppTheme, cx: &mut gpui::Context<Workspace>) {
-    workspace.theme = theme;
-    theme.apply(cx);
 }
 
 fn ensure(condition: bool, what: &str) -> Result<(), Box<dyn Error>> {
@@ -355,10 +344,6 @@ fn capture(
     )?;
     image.save(file)?;
     Ok(())
-}
-
-fn slug(label: &str) -> String {
-    label.to_ascii_lowercase().replace(' ', "-")
 }
 
 /// A small synthetic home folder with duplicates, similar images and cleanup candidates.
