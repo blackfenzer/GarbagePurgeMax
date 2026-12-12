@@ -22,8 +22,10 @@ const TICKET_FILE: &str = "remote.json";
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
 /// The longest request line read; anything longer closes the connection.
 const MAX_REQUEST: u64 = 1 << 20;
-/// A connection idle this long is closed.
+/// A connection idle this long is closed once it has shown the token.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// A new connection must send a request with the token within this time.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How many clients may be connected at once.
 const MAX_CLIENTS: usize = 8;
 
@@ -195,9 +197,12 @@ pub fn serve(data_dir: &Path) -> io::Result<mpsc::Receiver<Incoming>> {
 }
 
 fn serve_client(stream: TcpStream, token: &str, send: &mpsc::Sender<Incoming>) {
-    if stream.set_read_timeout(Some(IDLE_TIMEOUT)).is_err() {
+    // Until the token is shown, the connection gets only a short wait, so a client that
+    // never authenticates cannot hold one of the few slots for long.
+    if stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT)).is_err() {
         return;
     }
+    let mut authenticated = false;
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -211,12 +216,20 @@ fn serve_client(stream: TcpStream, token: &str, send: &mpsc::Sender<Incoming>) {
             Ok(_) if !line.ends_with('\n') => return,
             Ok(_) => {}
         }
-        let reply = match serde_json::from_str::<Request>(&line) {
-            Err(error) => Reply::refused(format!("Unreadable request: {error}")),
-            Ok(request) if !same_token(&request.token, token) => {
-                Reply::refused("Wrong token: read the current remote.json")
-            }
+        // A bad request or token ends the connection after one refusal.
+        let (reply, close) = match serde_json::from_str::<Request>(&line) {
+            Err(error) => (Reply::refused(format!("Unreadable request: {error}")), true),
+            Ok(request) if !same_token(&request.token, token) => (
+                Reply::refused("Wrong token: read the current remote.json"),
+                true,
+            ),
             Ok(request) => {
+                if !authenticated {
+                    authenticated = true;
+                    if writer.set_read_timeout(Some(IDLE_TIMEOUT)).is_err() {
+                        return;
+                    }
+                }
                 let (reply, answer) = mpsc::channel();
                 if send
                     .send(Incoming {
@@ -227,16 +240,17 @@ fn serve_client(stream: TcpStream, token: &str, send: &mpsc::Sender<Incoming>) {
                 {
                     return;
                 }
-                answer
+                let reply = answer
                     .recv_timeout(REPLY_TIMEOUT)
-                    .unwrap_or_else(|_| Reply::refused("The app did not answer in time"))
+                    .unwrap_or_else(|_| Reply::refused("The app did not answer in time"));
+                (reply, false)
             }
         };
         let Ok(mut text) = serde_json::to_string(&reply) else {
             return;
         };
         text.push('\n');
-        if writer.write_all(text.as_bytes()).is_err() {
+        if writer.write_all(text.as_bytes()).is_err() || close {
             return;
         }
     }
