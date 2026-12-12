@@ -233,6 +233,15 @@ impl Workspace {
                     .as_ref()
                     .map(|error| format!(" First unreadable item: {error}"))
                     .unwrap_or_default();
+                // Games keep their duplicate files, so they are sized but never read.
+                let games = if report.games > 0 {
+                    format!(
+                        " {} sized only: uninstall from the launcher to free that space.",
+                        count(report.games as u64, "game install")
+                    )
+                } else {
+                    String::new()
+                };
                 self.scan.analysis_note = Some(
                     if report.cancelled {
                         "Analysis cancelled. Groups found so far are kept; run it again to finish."
@@ -243,7 +252,8 @@ impl Workspace {
                             count(report.saved.duplicate_group_count, "duplicate group"),
                             count(report.saved.similar_group_count, "similar-image group")
                         )
-                    } + &problem,
+                    } + &games
+                        + &problem,
                 );
                 if let Some(saved) = self
                     .scan
@@ -263,13 +273,17 @@ impl Workspace {
                     // Review already holds this scan's groups, so the toast only switches tab.
                     if groups > 0 {
                         let message = format!(
-                            "Smart scan found {} and {}.",
+                            "Smart scan found {} and {}.{games}",
                             count(report.saved.duplicate_group_count, "duplicate group"),
                             count(report.saved.similar_group_count, "similar-image group")
                         );
                         self.show_toast(message, Some(("Open Clean up", super::Page::Review)), cx);
                     } else {
-                        self.show_toast("Smart scan found no duplicates.".into(), None, cx);
+                        self.show_toast(
+                            format!("Smart scan found no duplicates.{games}"),
+                            None,
+                            cx,
+                        );
                     }
                 }
                 self.review.open(Some(report.saved), cx);

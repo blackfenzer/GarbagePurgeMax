@@ -9,6 +9,7 @@
 //! similar-image analysis: people do not clean them up file by file, they hold many
 //! identical files, and reading a cloud placeholder would download it.
 
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -257,10 +258,128 @@ pub fn is_cloud_placeholder(path: &Path) -> bool {
     }
 }
 
+/// Installed games found by the files their engines and stores put in an install folder,
+/// wherever the game lives. Their files are sized but never read for analysis: a game needs
+/// its duplicate files, and the way to free its space is to uninstall it from its launcher.
+/// Each folder is listed once and remembered.
+#[derive(Debug, Default)]
+pub struct GameInstalls {
+    folders: HashMap<PathBuf, bool>,
+}
+
+impl GameInstalls {
+    /// Whether `path` is inside an installed game. Folders above the scan root count too,
+    /// so scanning a game folder, or a folder inside one, is size-only as well.
+    pub fn contains(&mut self, path: &Path) -> bool {
+        path.ancestors().skip(1).any(|folder| {
+            *self
+                .folders
+                .entry(folder.to_path_buf())
+                .or_insert_with(|| is_game_install(folder))
+        })
+    }
+
+    /// How many game install folders have been found so far.
+    pub fn count(&self) -> usize {
+        self.folders.values().filter(|&&game| game).count()
+    }
+}
+
+/// A folder holding the Steam API, a Unity or IL2CPP player, an Epic or GOG install
+/// record, an Unreal `Engine/Binaries` folder, or a visual novel engine's files.
+fn is_game_install(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    let names: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let has = |name: &str| names.iter().any(|entry| entry == name);
+    let has_file = |relative: &str| folder.join(relative).is_file();
+    names.iter().any(|name| {
+        matches!(
+            name.as_str(),
+            // Stores and general engines.
+            "steam_api.dll"
+                | "steam_api64.dll"
+                | "steam_appid.txt"
+                | "unityplayer.dll"
+                | "gameassembly.dll"
+                | ".egstore"
+                // Visual novel engines: RPG Maker VX/XP, KiriKiri, NScripter, Siglus.
+                | "game.rgss3a"
+                | "game.rgss2a"
+                | "game.rgssad"
+                | "data.xp3"
+                | "nscript.dat"
+                | "arc.nsa"
+                | "siglusengine.exe"
+                | "scene.pck"
+        ) || (name.starts_with("goggame-") && name.ends_with(".info"))
+            // Artemis and YU-RIS archives.
+            || name.ends_with(".pfs")
+            || name.ends_with(".ypf")
+    }) || (has("engine") && folder.join("Engine/Binaries").is_dir())
+        // Ren'Py keeps its engine beside the game's scripts and art.
+        || (has("renpy") && has("game"))
+        // RPG Maker MV and MZ.
+        || has_file("www/js/rpg_core.js")
+        || has_file("js/rmmz_core.js")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn finds_game_installs_by_engine_files_wherever_they_live() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        // A Unity game in a custom folder, an Unreal game, and a normal photos folder.
+        fs::create_dir_all(root.join("Games/Valley/Valley_Data"))?;
+        fs::write(root.join("Games/Valley/UnityPlayer.dll"), b"")?;
+        fs::create_dir_all(root.join("Games/Peaks/Engine/Binaries"))?;
+        fs::create_dir_all(root.join("Games/Peaks/Peaks/Content/Paks"))?;
+        fs::create_dir_all(root.join("Photos"))?;
+
+        let mut games = GameInstalls::default();
+        assert!(games.contains(&root.join("Games/Valley/Valley_Data/level0")));
+        assert!(games.contains(&root.join("Games/Peaks/Peaks/Content/Paks/a.pak")));
+        assert!(!games.contains(&root.join("Photos/a.png")));
+        assert!(!games.contains(&root.join("Games/notes.txt")));
+        assert_eq!(games.count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn finds_visual_novels_by_their_engine_files() -> std::io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let file = |relative: &str| -> std::io::Result<()> {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().expect("parent"))?;
+            fs::write(path, b"")
+        };
+        // Ren'Py, KiriKiri and RPG Maker MV, none of them from Steam.
+        fs::create_dir_all(root.join("VN/Sakura/renpy"))?;
+        file("VN/Sakura/game/images/sprite happy.png")?;
+        file("VN/Lantern/data.xp3")?;
+        file("VN/Lantern/savedata/data0.bmp")?;
+        file("VN/Harbor/www/js/rpg_core.js")?;
+        file("VN/Harbor/www/img/pictures/cg01.png")?;
+        // A folder named `game` alone is not enough.
+        file("Projects/game/art/logo.png")?;
+
+        let mut games = GameInstalls::default();
+        assert!(games.contains(&root.join("VN/Sakura/game/images/sprite happy.png")));
+        assert!(games.contains(&root.join("VN/Lantern/savedata/data0.bmp")));
+        assert!(games.contains(&root.join("VN/Harbor/www/img/pictures/cg01.png")));
+        assert!(!games.contains(&root.join("Projects/game/art/logo.png")));
+        assert_eq!(games.count(), 3);
+        Ok(())
+    }
 
     #[test]
     fn recognises_project_internals_by_name_and_marker() -> std::io::Result<()> {

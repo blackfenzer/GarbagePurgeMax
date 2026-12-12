@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use scan_engine::{
-    FileRecord, ScanEntry, ScanProgress, ScanScope, analysis_exemption, find_similar_images_with,
-    is_cloud_placeholder, scan_entries_with_scope, verify_duplicate_group_cached, volume_space,
+    FileRecord, GameInstalls, ScanEntry, ScanProgress, ScanScope, analysis_exemption,
+    find_similar_images_with, is_cloud_placeholder, scan_entries_with_scope,
+    verify_duplicate_group_cached, volume_space,
 };
 use scan_store::SavedScan;
 
@@ -34,6 +35,8 @@ pub(in crate::workspace) struct AnalysisReport {
     pub saved: SavedScan,
     pub cancelled: bool,
     pub first_error: Option<String>,
+    /// Installed games found and left size-only.
+    pub games: usize,
 }
 
 /// Indexes `root` and commits the scan right away, so results can be browsed while
@@ -151,6 +154,7 @@ pub(in crate::workspace) fn analyze_saved(
         .store(candidates, Ordering::Relaxed);
     let mut writer = store.begin_analysis(scan).map_err(io::Error::other)?;
     let mut first_error = None;
+    let mut games = GameInstalls::default();
 
     // Exact duplicates, one size group at a time.
     let mut after_size = None;
@@ -175,7 +179,7 @@ pub(in crate::workspace) fn analyze_saved(
         };
         after_size = Some(first.logical_bytes);
         let size_group = files.len() as u64;
-        files.retain(|file| skip_in_analysis(&file.path, &scan.root).is_none());
+        files.retain(|file| skip_in_analysis(&file.path, &scan.root, &mut games).is_none());
         progress
             .exempt_files
             .fetch_add(size_group - files.len() as u64, Ordering::Relaxed);
@@ -213,7 +217,7 @@ pub(in crate::workspace) fn analyze_saved(
         progress.comparing_images.store(true, Ordering::Relaxed);
         let images: Vec<FileRecord> = images
             .into_iter()
-            .filter(|image| skip_in_analysis(&image.path, &scan.root).is_none())
+            .filter(|image| skip_in_analysis(&image.path, &scan.root, &mut games).is_none())
             .collect();
         progress.images_total.store(images.len(), Ordering::Relaxed);
         let started = Instant::now();
@@ -241,13 +245,15 @@ pub(in crate::workspace) fn analyze_saved(
         saved,
         cancelled,
         first_error,
+        games: games.count(),
     })
 }
 
-/// Why analysis leaves `path` unread: an exempt location, or an online-only cloud file
-/// that reading would download.
-fn skip_in_analysis(path: &Path, root: &Path) -> Option<&'static str> {
+/// Why analysis leaves `path` unread: an exempt location, an installed game, or an
+/// online-only cloud file that reading would download.
+fn skip_in_analysis(path: &Path, root: &Path, games: &mut GameInstalls) -> Option<&'static str> {
     analysis_exemption(path, root)
+        .or_else(|| games.contains(path).then_some("Game install"))
         .or_else(|| is_cloud_placeholder(path).then_some("Online-only cloud file"))
 }
 
@@ -390,6 +396,10 @@ mod tests {
         for path in [
             "SteamLibrary/steamapps/common/Game/a.pak",
             "SteamLibrary/steamapps/common/Game/b.pak",
+            // A game outside any launcher folder, known by its Unity player.
+            "Games/Valley/UnityPlayer.dll",
+            "Games/Valley/Valley_Data/a.assets",
+            "Games/Valley/Valley_Data/b.assets",
             "Backups/a.pak",
             "Backups/b.pak",
         ] {
@@ -407,7 +417,7 @@ mod tests {
         )?;
         let scan = report.saved.expect("index saved");
         assert_eq!(
-            scan.progress.files, 4,
+            scan.progress.files, 7,
             "game files are still indexed for size"
         );
         let progress = AnalysisProgress::default();
@@ -424,8 +434,9 @@ mod tests {
             analysis.saved.duplicate_group_count, 1,
             "only the backup copies are grouped"
         );
-        assert_eq!(progress.exempt_files.load(Ordering::Relaxed), 2);
-        assert_eq!(progress.candidates_checked.load(Ordering::Relaxed), 4);
+        assert_eq!(progress.exempt_files.load(Ordering::Relaxed), 5);
+        assert_eq!(progress.candidates_checked.load(Ordering::Relaxed), 7);
+        assert_eq!(analysis.games, 1, "the Unity game is reported as size-only");
         Ok(())
     }
 
