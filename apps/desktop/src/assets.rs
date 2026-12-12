@@ -23,7 +23,8 @@ icon_assets!(
         Download,
         Glasses,
         Eye,
-        ExternalLink
+        ExternalLink,
+        Sparkles
     ]
 );
 

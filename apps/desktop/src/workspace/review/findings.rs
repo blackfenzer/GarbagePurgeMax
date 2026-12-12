@@ -443,8 +443,17 @@ impl Review {
             ui::with_tooltip(
                 div()
                     .id(id("name"))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
                     .min_w(px(0.))
-                    .child(name_line(file_name(path))),
+                    .child(name_line(file_name(path)))
+                    .children(
+                        queue
+                            .notes
+                            .get(path)
+                            .map(|reason| ui::claude_chip(id("claude"), reason)),
+                    ),
                 path.display().to_string(),
             )
             .into_any_element(),
@@ -702,6 +711,12 @@ impl Review {
             .when(!exact && !evidence.is_empty(), |row| {
                 row.child(ui::caption(evidence.clone()).flex_none())
             })
+            .children(
+                queue
+                    .notes
+                    .get(&file.path)
+                    .map(|reason| ui::claude_chip(("member-claude", index), reason)),
+            )
             .children(risk_chip(
                 ("member-risk", index).into(),
                 risk.tier,

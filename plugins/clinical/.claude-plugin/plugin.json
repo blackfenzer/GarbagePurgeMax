@@ -1,0 +1,7 @@
+{
+  "name": "clinical",
+  "version": "0.5.2",
+  "description": "Ask Claude what is filling your disk. Reads Clinical's scans, points at files in the app, and plans a cleanup you approve.",
+  "license": "MIT",
+  "keywords": ["disk", "storage", "cleanup", "duplicates"]
+}

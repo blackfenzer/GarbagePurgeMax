@@ -35,6 +35,19 @@ pub(super) struct Cleanup {
     status: Option<String>,
     cancel: Option<Arc<AtomicBool>>,
     request: Option<Task<()>>,
+    /// Claude's reason for each item it suggested, shown on the item until the app closes.
+    pub(super) notes: std::collections::HashMap<PathBuf, String>,
+}
+
+/// Which checks a queued item must pass.
+#[derive(Clone, Copy)]
+enum QueueMode {
+    /// A reviewed finding: a metadata candidate, empty folder or verified copy.
+    Findings,
+    /// Any indexed item you picked yourself.
+    Picked,
+    /// Claude's suggestion: a finding when it is one, otherwise as if picked.
+    Suggested,
 }
 
 impl Drop for Cleanup {
@@ -47,6 +60,21 @@ impl Drop for Cleanup {
 
 impl Cleanup {
     /// The queue entry for `path`, if it is queued.
+    /// The queued items, oldest first.
+    pub(super) fn queued(&self) -> &[CleanupItem] {
+        &self.queue
+    }
+
+    /// The tray's last status line.
+    pub(super) fn status_message(&self) -> Option<&str> {
+        self.status.as_deref()
+    }
+
+    /// Marks the queue confirmed, as the tray's confirm step does.
+    pub(super) fn confirm_queue(&mut self) {
+        self.confirm = true;
+    }
+
     /// How many items wait in the queue, for the smoke run.
     #[cfg(feature = "ui-smoke")]
     pub(super) fn queued_count(&self) -> usize {
@@ -206,6 +234,9 @@ impl Cleanup {
                                     .child(name),
                                 source.display().to_string(),
                             ))
+                            .children(self.notes.get(source).map(|reason| {
+                                ui::claude_chip(("queued-claude", id as u64), reason)
+                            }))
                             .child(
                                 div()
                                     .flex_none()
@@ -457,9 +488,21 @@ impl Workspace {
         self.queue_items(
             scan,
             paths.into_iter().map(|path| (path, None)).collect(),
-            true,
+            QueueMode::Picked,
             cx,
         );
+    }
+
+    /// Queues items Claude suggested through the remote. Exact duplicates are checked with
+    /// their kept copy; anything else is queued as a finding if it is one, otherwise as an
+    /// indexed item, as when you pick it yourself. Nothing moves until Move to Trash.
+    pub(super) fn queue_suggested(
+        &mut self,
+        scan: SavedScan,
+        items: Vec<(PathBuf, Option<PathBuf>)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.queue_items(scan, items, QueueMode::Suggested, cx);
     }
 
     pub(super) fn queue_cleanup(
@@ -468,15 +511,15 @@ impl Workspace {
         items: Vec<(PathBuf, Option<PathBuf>)>,
         cx: &mut Context<Self>,
     ) {
-        self.queue_items(scan, items, false, cx);
+        self.queue_items(scan, items, QueueMode::Findings, cx);
     }
 
-    /// Checks and queues `items`. `picked` items need no finding behind them.
+    /// Checks and queues `items` as `mode` allows.
     fn queue_items(
         &mut self,
         scan: SavedScan,
         items: Vec<(PathBuf, Option<PathBuf>)>,
-        picked: bool,
+        mode: QueueMode,
         cx: &mut Context<Self>,
     ) {
         if items.is_empty()
@@ -500,11 +543,22 @@ impl Workspace {
                     let mut refused = Vec::new();
                     for (source, keeper) in items {
                         cleanup_engine::cancelled(&cancel)?;
-                        let prepared = if picked {
+                        let chosen = || {
                             job::prepare_chosen(&store, &scan, &source, &cancel)
                                 .map(|(entry, _)| entry)
-                        } else {
-                            job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
+                        };
+                        let prepared = match mode {
+                            QueueMode::Picked => chosen(),
+                            QueueMode::Findings => {
+                                job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
+                            }
+                            QueueMode::Suggested if keeper.is_some() => {
+                                job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
+                            }
+                            QueueMode::Suggested => {
+                                job::prepare(&store, &scan, &source, None, &cancel)
+                                    .or_else(|_| chosen())
+                            }
                         };
                         let queued = prepared.and_then(|entry| {
                             cleanup_engine::cancelled(&cancel)?;
@@ -552,7 +606,7 @@ impl Workspace {
         }));
     }
 
-    fn execute_cleanup(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn execute_cleanup(&mut self, cx: &mut Context<Self>) {
         if !self.cleanup.confirm
             || self.cleanup.busy
             || self.scan.active.is_some()

@@ -1,5 +1,5 @@
 [workspace]
-members = ["apps/desktop", "crates/scan-engine", "crates/scan-store", "crates/cleanup-engine"]
+members = ["apps/desktop", "apps/clinical-mcp", "crates/clinical-remote", "crates/scan-engine", "crates/scan-store", "crates/cleanup-engine"]
 resolver = "3"
 
 [workspace.package]

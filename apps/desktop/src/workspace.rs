@@ -8,6 +8,7 @@ mod logo;
 mod open_file;
 mod overview;
 mod preferences;
+mod remote;
 mod results;
 mod review;
 mod scan;
@@ -82,6 +83,8 @@ pub(crate) struct Workspace {
     /// The top bar's search on the History tab.
     history_search: Entity<InputState>,
     _searches: Vec<Subscription>,
+    /// The item Claude is pointing at in the Space tab and what it says about it.
+    ai_tour: Option<(std::path::PathBuf, String)>,
 }
 
 /// How long a toast stays up unless dismissed or followed.
@@ -157,6 +160,10 @@ impl Workspace {
                 }
             }),
         ];
+        // The headless smoke run drives `handle_remote` directly instead.
+        if !cfg!(feature = "ui-smoke") {
+            remote::start(window, cx);
+        }
         Self {
             space_map: space_map::SpaceMap::new(window, cx),
             preferences,
@@ -184,6 +191,7 @@ impl Workspace {
             clean_search,
             history_search,
             _searches: searches,
+            ai_tour: None,
         }
     }
 

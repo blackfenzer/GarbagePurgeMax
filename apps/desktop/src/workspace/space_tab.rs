@@ -536,6 +536,27 @@ fn details(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
                 .child("Pick a file or folder to see its details."),
         );
     };
+    // What Claude said about this item, when it is the one Claude pointed at.
+    let claude = workspace
+        .ai_tour
+        .as_ref()
+        .filter(|(path, _)| *path == details.path)
+        .map(|(_, note)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .p(px(12.))
+                .rounded(px(ui::CONTROL_RADIUS))
+                .bg(color(ui::SELECTED))
+                .child(ui::claude_chip("details-claude", "pointed at this item"))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(color(ui::INK))
+                        .child(note.clone()),
+                )
+        });
     let thumbnail = workspace.results.thumbnail_of(&details.path);
     let icon = crate::file_icons::icon_path(details.path.as_os_str(), details.is_folder);
     let preview = div()
@@ -578,6 +599,7 @@ fn details(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         )
     });
     panel
+        .children(claude)
         .child(preview)
         .child(
             div()

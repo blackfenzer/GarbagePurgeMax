@@ -171,6 +171,87 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         settle(&mut cx);
         capture(&mut cx, window.into(), &shots.join(format!("{name}.png")))?;
     }
+
+    // The AI remote: point at a file with a note, queue a suggestion, refuse a move without
+    // the user's words.
+    use clinical_remote::{Command, QueueItem};
+    let target = window.update(&mut cx, |workspace, _, _| {
+        workspace
+            .results
+            .saved_scan()
+            .map(|scan| scan.root.join("Downloads").join("Tool.dmg"))
+    })?;
+    let target = target.ok_or("an open scan")?;
+    let shown = window.update(&mut cx, |workspace, window, cx| {
+        workspace.handle_remote(
+            Command::ShowPath {
+                path: target.clone(),
+                note: Some("An installer you no longer need once the app is installed.".into()),
+            },
+            window,
+            cx,
+        )
+    })?;
+    ensure(shown.ok, &format!("show_path: {}", shown.message))?;
+    for _ in 0..5 {
+        settle(&mut cx);
+    }
+    capture(&mut cx, window.into(), &shots.join("claude-show.png"))?;
+    let queued = window.update(&mut cx, |workspace, window, cx| {
+        workspace.handle_remote(
+            Command::QueueItems {
+                items: vec![QueueItem {
+                    path: target.clone(),
+                    keeper: None,
+                }],
+                reason: "Installer already used".into(),
+            },
+            window,
+            cx,
+        )
+    })?;
+    ensure(queued.ok, &format!("queue: {}", queued.message))?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let status = window.update(&mut cx, |workspace, window, cx| {
+        workspace.handle_remote(Command::Status, window, cx)
+    })?;
+    let note = status
+        .data
+        .as_ref()
+        .and_then(|data| data["queue"].as_array())
+        .and_then(|queue| {
+            queue
+                .iter()
+                .find(|item| item["path"] == serde_json::json!(target))
+                .map(|item| item["claude_note"].clone())
+        });
+    ensure(
+        note == Some(serde_json::json!("Installer already used")),
+        &format!("the suggestion is queued with its note: {:?}", status.data),
+    )?;
+    capture(&mut cx, window.into(), &shots.join("claude-queue.png"))?;
+    let refused = window.update(&mut cx, |workspace, window, cx| {
+        workspace.handle_remote(
+            Command::MoveQueuedToTrash {
+                approval: " ".into(),
+            },
+            window,
+            cx,
+        )
+    })?;
+    ensure(!refused.ok, "moving without the user's words is refused")?;
+    // Back to the scan root for the steps that follow.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.ai_tour = None;
+        if let Some(root) = workspace.results.saved_scan().map(|scan| scan.root.clone()) {
+            workspace.space_map.reveal(&root, cx);
+        }
+    })?;
+    for _ in 0..5 {
+        settle(&mut cx);
+    }
     window.update(&mut cx, |workspace, _, cx| {
         workspace.settings_open = false;
         workspace.info_open = false;

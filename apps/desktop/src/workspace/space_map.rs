@@ -72,6 +72,8 @@ pub(super) struct SpaceMap {
     /// The top-bar search, lowercase and trimmed; it lights up matching boxes at every
     /// depth and stays while you open folders.
     query: String,
+    /// An entry to select once the open folder has loaded, for `reveal`.
+    reveal_name: Option<std::ffi::OsString>,
 }
 
 impl SpaceMap {
@@ -149,6 +151,30 @@ impl SpaceMap {
         }));
     }
 
+    /// Opens `path`'s folder and selects it there, so the map and details show it. A path
+    /// outside the open scan is ignored and returns false.
+    pub(super) fn reveal(&mut self, path: &std::path::Path, cx: &mut Context<Workspace>) -> bool {
+        let Some(scan) = &self.scan else {
+            return false;
+        };
+        if !path.starts_with(&scan.root) {
+            return false;
+        }
+        match (path == scan.root, path.parent(), path.file_name()) {
+            (false, Some(parent), Some(name)) => {
+                let parent = parent.to_path_buf();
+                self.reveal_name = Some(name.to_os_string());
+                self.open_folder(parent, cx);
+            }
+            _ => {
+                let root = scan.root.clone();
+                self.reveal_name = None;
+                self.open_folder(root, cx);
+            }
+        }
+        true
+    }
+
     pub(super) fn open_folder(&mut self, folder: PathBuf, cx: &mut Context<Workspace>) {
         let Some(scan) = &self.scan else {
             return;
@@ -187,6 +213,10 @@ impl SpaceMap {
                                 .take(CAPACITY_SEGMENTS)
                                 .map(|entry| (entry_label(entry), entry.logical_bytes))
                                 .collect();
+                        }
+                        if let Some(name) = map.reveal_name.take() {
+                            map.selected =
+                                summary.entries.iter().position(|entry| entry.name == name);
                         }
                         map.summary = Some(summary);
                         map.load_tree(cx);

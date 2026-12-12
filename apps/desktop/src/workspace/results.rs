@@ -83,6 +83,16 @@ impl Results {
         self.list.scroll_to_item(row, ScrollStrategy::Top);
     }
 
+    /// Reloads or filters the files for the search box's current text.
+    pub(super) fn search_changed(&mut self, cx: &mut Context<Workspace>) {
+        if self.saved.is_some() {
+            self.load_page(0, true, cx);
+        } else {
+            let query = self.input.read(cx).value().to_string();
+            self.rows.filter(&query);
+        }
+    }
+
     /// The file search, shown in the top bar.
     pub(super) fn search_input(&self) -> &Entity<InputState> {
         &self.input
@@ -100,11 +110,7 @@ impl Results {
                 // The Space tab's search: the files table and the Space Map's boxes follow it.
                 let query = input.read(cx).value();
                 workspace.space_map.search_for(query.trim());
-                if workspace.results.saved.is_some() {
-                    workspace.results.load_page(0, true, cx);
-                } else {
-                    workspace.results.rows.filter(&query);
-                }
+                workspace.results.search_changed(cx);
                 cx.notify();
             }
         });

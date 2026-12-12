@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "clinical": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "--locked", "-p", "clinical-mcp"]
+    }
+  }
+}

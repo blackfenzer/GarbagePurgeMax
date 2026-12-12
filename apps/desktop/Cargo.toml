@@ -13,6 +13,8 @@ log = "0.4"
 scan-engine = { path = "../../crates/scan-engine" }
 scan-store = { path = "../../crates/scan-store" }
 cleanup-engine = { path = "../../crates/cleanup-engine" }
+clinical-remote = { path = "../../crates/clinical-remote" }
+serde_json = "1"
 tempfile = "3"
 # Only with `ui-smoke`: off-screen windows and screenshots, plus fixture images.
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"], optional = true }

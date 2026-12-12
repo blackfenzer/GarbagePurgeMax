@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Ask Claude about your disk.** A new MCP server, `clinical-mcp`, and a Claude Code plugin (`plugins/clinical`) let Claude read your scans (overview, search, folders, findings, changes since the last scan) and drive the open app: point at a file in the Space Map with a note, open a finding, search, start a scan or the image check, and queue items with its reason shown on a "Claude" chip. After you say yes in the conversation it can move the queue to the Trash; each item is rechecked, restorable from History, and your words are logged. See `docs/ai-mcp.md`.
+
 ## 0.5.2 — development, 2026-12-12
 
 - **New type: GitHub's Monaspace.** Argon for text, Radon for headings, big figures and the wordmark, Krypton for the Space Map, and Neon for file paths. All four are bundled under the SIL OFL, replacing Plus Jakarta Sans.

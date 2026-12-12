@@ -1,0 +1,15 @@
+[package]
+name = "clinical-remote"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The running Clinical app's local remote: commands, discovery and transport"
+
+[dependencies]
+dirs = "6"
+getrandom = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

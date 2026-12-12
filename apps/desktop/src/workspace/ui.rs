@@ -703,3 +703,25 @@ pub(super) fn close_button(id: impl Into<ElementId>) -> Stateful<Div> {
 pub(super) fn divider() -> Div {
     div().h(px(1.)).w_full().flex_none().bg(color(BORDER))
 }
+
+/// A small "Claude" chip on an item Claude suggested; its tooltip gives the reason.
+pub(super) fn claude_chip(id: impl Into<ElementId>, reason: &str) -> Stateful<Div> {
+    with_tooltip(
+        div()
+            .id(id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(3.))
+            .px(px(6.))
+            .py(px(1.))
+            .rounded_full()
+            .bg(color(SELECTED))
+            .text_color(color(ACCENT_TEXT))
+            .text_size(px(10.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(Icon::new(IconName::Sparkles).xsmall())
+            .child("Claude"),
+        format!("Suggested by Claude: {reason}"),
+    )
+}
