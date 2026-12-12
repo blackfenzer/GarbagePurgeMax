@@ -1,8 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — development, 2026-12-12
 
 - **Ask Claude about your disk.** A new MCP server, `clinical-mcp`, and a Claude Code plugin (`plugins/clinical`) let Claude read your scans (overview, search, folders, findings, changes since the last scan) and drive the open app: point at a file in the Space Map with a note, open a finding, search, start a scan or the image check, and queue items with its reason shown on a "Claude" chip. After you say yes in the conversation it can move the queue to the Trash; each item is rechecked, restorable from History, and your words are logged. See `docs/ai-mcp.md`.
+- **Off until you turn it on:** Settings → Claude (MCP) → Let Claude connect. It shows whether Claude can connect and copies the `claude mcp add clinical clinical-mcp` setup command. Only programs on this computer with the session's secret key can connect; switching it off stops listening at once. Reading your scans works with it off. Install the server with `cargo install --locked --path apps/clinical-mcp`; it is not in the downloads yet.
+- Claude can't queue every copy of a duplicate: a suggested copy needs the copy that stays.
+- Windows builds pass their tests again (a folder-filter test assumed `/` paths).
 
 ## 0.5.2 — development, 2026-12-12
 
