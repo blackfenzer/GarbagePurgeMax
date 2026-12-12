@@ -571,10 +571,27 @@ pub(super) fn info_hint(id: impl Into<ElementId>, text: impl Into<SharedString>)
 }
 
 /// Adds a hover tooltip to any stateful element.
+/// Long tooltips wrap at this width instead of running across the window. GPUI lays a
+/// tooltip out at its natural width, so a long one gets a fixed width to wrap within.
+const TOOLTIP_WIDTH: f32 = 320.;
+/// Characters that fit on one line at `TOOLTIP_WIDTH` in the tooltip's small type.
+const TOOLTIP_LINE_CHARS: usize = 40;
+
 pub(super) fn with_tooltip(element: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
     let text: SharedString = text.into();
     element
-        .tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
+        .tooltip(move |window, cx| {
+            let text = text.clone();
+            Tooltip::element(move |_, _| {
+                let tip = div().py(px(2.)).child(text.clone());
+                if text.chars().count() > TOOLTIP_LINE_CHARS {
+                    tip.w(px(TOOLTIP_WIDTH))
+                } else {
+                    tip
+                }
+            })
+            .build(window, cx)
+        })
         .tooltip_show_delay(TOOLTIP_DELAY)
 }
 

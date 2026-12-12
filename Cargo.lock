@@ -1003,7 +1003,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cleanup-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "libc",
  "objc2 0.6.5",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "clinical-mcp"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "clinical-remote",
  "rmcp",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "clinical-remote"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "dirs 6.0.0",
  "getrandom 0.3.4",
@@ -1636,6 +1636,12 @@ name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
+
+[[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
 
 [[package]]
 name = "either"
@@ -6230,7 +6236,7 @@ dependencies = [
 
 [[package]]
 name = "scan-engine"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "image",
  "jpeg-decoder",
@@ -6242,7 +6248,7 @@ dependencies = [
 
 [[package]]
 name = "scan-store"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cleanup-engine",
  "rusqlite",
@@ -6718,11 +6724,12 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage-clinic"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cleanup-engine",
  "clinical-remote",
  "dirs 6.0.0",
+ "ed25519-compact",
  "embed-resource",
  "env_logger",
  "gpui-kit",
@@ -6735,6 +6742,7 @@ dependencies = [
  "scan-engine",
  "scan-store",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 

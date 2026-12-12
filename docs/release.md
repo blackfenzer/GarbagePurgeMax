@@ -19,6 +19,14 @@ On Windows use `python` if `python3` is unavailable. The lockfile is required. T
 
 The local optimized build also passed with `cargo build --locked --release -p storage-clinic`; its executable is `target/release/storage-clinic`.
 
+## Update signing
+
+The `sign` job in the release workflow writes `Storage-Clinic-<version>-checksums.txt` (the line `Storage Clinic <version>`, then `<sha256>  <file>` for every download) and signs it with Ed25519 (`openssl pkeyutl -sign -rawin`) into `…-checksums.txt.sig`. The app's one-click update refuses any file not listed in a correctly signed list for the version it asked for.
+
+- The private key is the repository secret `UPDATE_SIGNING_KEY`, holding the whole PEM. The maintainer's copy is kept outside the repo, readable only by them (`~/.config/storage-clinic/update-signing-key.pem`). Set it with `gh secret set UPDATE_SIGNING_KEY -R blackfenzer/GarbagePurgeMax < ~/.config/storage-clinic/update-signing-key.pem`.
+- The public half is `UPDATE_PUBLIC_KEY` in `apps/desktop/src/workspace/update.rs` (`openssl pkey -in <key> -pubout -outform DER | tail -c 32 | xxd -p`).
+- Without the secret, the `sign` job fails, and installed apps can't update themselves to that release. Never change the key: apps already installed trust only this one.
+
 ## Unsigned development packages
 
 Run `python3 -B .github/scripts/package.py` on Apple Silicon macOS or `python -B .github/scripts/package.py` on Windows x64. The script builds the locked release binary, uses Cargo's reported artifact path, validates its architecture, and atomically writes `target/packages/Storage-Clinic-<version>-<platform>.zip` (under the configured Cargo target directory). Packaging failure preserves an existing archive.

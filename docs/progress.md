@@ -1,5 +1,27 @@
 # Development progress
 
+## 2026-12-12 · 0.6.1: One-click signed updates, Clear all, popover layering, tooltip wrapping
+
+`update.rs` can now install as well as check. An installed build (the Windows setup's `unins000.exe` is beside the exe, or a macOS `.app` bundle, in release builds only) shows **Update to x.y.z**. That downloads its own release file (`…-windows-{x64|arm64}-setup.exe` or `…-macos-arm64.zip`) plus `Storage-Clinic-<v>-checksums.txt` and its `.sig` with the system `curl`. It verifies the Ed25519 signature with `ed25519-compact` (new, pure Rust, default features off) against `UPDATE_PUBLIC_KEY`, checks that the list's first line names the version asked for, and compares the file's SHA-256 (`sha2`). Only then does it act:
+- **Windows:** runs the setup with `/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS`, and quits. The installer has a new `skipifnotsilent` `[Run]` entry that reopens the app.
+- **macOS:** unpacks with `ditto` beside the bundle, renames the old bundle aside, moves the new one in (and puts the old one back if that fails), then a `/bin/sh` helper waits for the app to exit, deletes the old copy and `open`s the new one.
+
+The release workflow has a new `sign` job (needs macos and windows) that builds and signs the checksum list with the `UPDATE_SIGNING_KEY` secret. The key pair was generated with OpenSSL; the private key stays outside the repo (see docs/release.md).
+
+Also:
+- The Clean up queue has **Clear all**, which runs `remove_cleanup` on every queued id; the smoke run checks it empties the queue.
+- The **How it works** popover is `deferred(..).with_priority(1)`, so the page no longer paints over it.
+- `ui::with_tooltip` gives tooltips over 40 characters a fixed 320 px width, so they wrap.
+
+Checks on macOS 27.2: rustfmt, strict Clippy with and without `ui-smoke`, Windows-target Clippy, 136 workspace tests and the UI smoke run. New tests:
+- `accepts_only_a_correctly_signed_checksum_for_this_version` uses a list signed by `openssl pkeyutl` with a throwaway key, so OpenSSL and the app's verifier agree.
+- `hashes_files_and_finds_bundles`
+- `swaps_in_the_new_app_and_keeps_the_old_one_aside`
+
+Not checked:
+- A real update end to end. That needs the secret set and two releases with this code: install the first by hand, then update to the second.
+- Tooltip wrapping on screen; off-screen smoke windows never show tooltips.
+
 ## 2026-12-12 · Parallel listing, scan threads setting, reduced JPEG decode
 
 `scan_entries_with_scope` takes a thread count, and walkdir is gone. Worker threads take folders from a shared stack, list each one with a single `read_dir` (its emptiness comes from that same listing, so there is no second read), and send the folder's own entry followed by its files over a bounded channel (64 batches) to the visitor on the caller's thread. A folder's subfolders are queued only after its batch is sent, so a folder always arrives before its contents. The SQLite writer does not depend on order. Cancellation and an early stop release waiting or blocked workers. `scan_entries` and `scan_directory` use 1 thread. Preferences gain `scan_threads` (default `DEFAULT_SCAN_THREADS` = 4, capped to the CPU's threads), with Settings → Scan → Scan threads (Auto, 1, 2, 8) sharing a `count_choices` helper with Image workers. The image check now hashes JPEGs through `jpeg-decoder` (new dependency, default features off) at down to 1/8 size, at least 64 px a side. It falls back to the full decode for CMYK, 16-bit and unsupported JPEGs, and read errors and cancellation still propagate. Checks on macOS 27.2: rustfmt, strict Clippy with and without `ui-smoke`, Windows-target Clippy (`clippy-windows.sh`), 133 workspace tests (new `reduced_jpeg_decode_hashes_like_the_full_decode`) and the UI smoke run. Benchmarks (release, warm cache, 100,000 files): listing at 515k files/s with 1 thread, 1.59M with 4 and 1.45M with 8 (`SCAN_THREADS=n cargo run --release -p scan-engine --example scan_benchmark`). A 12 MP JPEG hashed in 28.7 ms with the full decode and 8.9 ms reduced (`benchmark_reduced_jpeg_decode`, ignored). Not measured: a whole scan including SQLite writes, which may now limit it, a cold cache, or a hard disk.

@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, Div, ExternalPaths, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, Window, div, ease_in_out, ease_out_quint, px, relative,
+    Styled as _, Window, deferred, div, ease_in_out, ease_out_quint, px, relative,
 };
 use scan_engine::{DEFAULT_IMAGE_WORKERS, DEFAULT_SCAN_THREADS};
 
@@ -312,7 +312,8 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         );
     }
     if workspace.info_open {
-        bar = bar.child(info_popover(cx));
+        // Painted after the page, so the page never covers it.
+        bar = bar.child(deferred(info_popover(cx)).with_priority(1));
     }
     bar.into_any_element()
 }

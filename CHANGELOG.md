@@ -1,10 +1,17 @@
 # Changelog
 
-## 0.6.0 — development, 2026-12-12
+## 0.6.1 — development, 2026-12-12
 
+- **One-click updates.** In Settings, **Update to x.y.z** downloads this app's file from the release, checks it against a checksum list signed by the release workflow (Ed25519; the app has the public key built in, and a list for another version is refused), then runs the Windows setup silently or swaps in the new macOS app, and reopens it. Nothing downloads until you click. Portable and development builds still open the release page. This works from the version after this one: install it by hand once.
 - **Faster scans: pick the thread count.** Settings → Scan threads (Auto = 4, or 1, 2, 8) lists folders in parallel. On a 100,000-file benchmark, 4 threads list about 3× faster than 1. On a hard disk, 1 or 2 avoids seeking back and forth.
 - **Faster image check on photos.** JPEGs are decoded at down to 1/8 size for the look-alike fingerprint, because the fingerprint only keeps 9×8 pixels. That's about 3× faster per 12 MP photo (29 ms → 9 ms), with the same result. Other formats, and JPEG features the reduced decoder doesn't handle, still use the full decode.
 - **Games scan fast and stay size-only.** Installed games are recognised by their engine and store files (Steam API, Unity or IL2CPP player, Unreal `Engine/Binaries`, Epic and GOG install records, and visual novel engines: Ren'Py, RPG Maker, KiriKiri, NScripter, Siglus, Artemis and YU-RIS) wherever they live, including when you scan a game folder directly. They are still sized, but the duplicate and image checks never read them, which removes most of the slow reading (and Windows Defender scanning) on game drives. The finished check says how many game installs it left size-only; to free that space, uninstall from the launcher.
+- **Clear all** in the Clean up queue removes every queued item at once. Nothing moves.
+- **How it works** now opens above the page instead of behind it.
+- **Long tooltips wrap** at 320 px instead of running across the window.
+
+## 0.6.0 — development, 2026-12-12
+
 - **Ask Claude about your disk.** A new MCP server, `clinical-mcp`, and a Claude Code plugin (`plugins/clinical`) let Claude read your scans (overview, search, folders, findings, changes since the last scan) and drive the open app: point at a file in the Space Map with a note, open a finding, search, start a scan or the image check, and queue items with its reason shown on a "Claude" chip. After you say yes in the conversation it can move the queue to the Trash; each item is rechecked, restorable from History, and your words are logged. See `docs/ai-mcp.md`.
 - **Off until you turn it on:** Settings → Claude (MCP) → Let Claude connect. It shows whether Claude can connect and copies the `claude mcp add clinical clinical-mcp` setup command. Only programs on this computer with the session's secret key can connect; switching it off stops listening at once. Reading your scans works with it off. Install the server with `cargo install --locked --path apps/clinical-mcp`; it is not in the downloads yet.
 - Claude can't queue every copy of a duplicate: a suggested copy needs the copy that stays.

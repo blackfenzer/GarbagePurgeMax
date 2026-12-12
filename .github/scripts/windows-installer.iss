@@ -56,3 +56,5 @@ Name: "{autodesktop}\Storage Clinic"; Filename: "{app}\storage-clinic.exe"; Task
 
 [Run]
 Filename: "{app}\storage-clinic.exe"; Description: "{cm:LaunchProgram,Storage Clinic}"; Flags: nowait postinstall skipifsilent
+; The app's one-click update runs this setup silently; reopen the app when it finishes.
+Filename: "{app}\storage-clinic.exe"; Flags: nowait skipifnotsilent

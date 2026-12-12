@@ -73,7 +73,7 @@ Past scans are grouped by month, with filters for date range, folder and file ty
 - **Developer caches.** npm, Cargo, Gradle, pip, Go, Homebrew, Xcode and more, so you know what can be rebuilt.
 - **Background analysis.** The duplicate and look-alike check runs after the scan, shows live progress, and can be stopped at any time.
 - **Quick actions.** Open, Reveal in Finder or Explorer, and Quick Look (it plays video and audio too).
-- **Check for updates.** Only when you click it. Nothing downloads or installs by itself.
+- **One-click updates.** Check for updates in Settings, then **Update** downloads the new version, verifies its signature, installs it and reopens the app. Nothing downloads until you click.
 
 ## Download
 
@@ -120,7 +120,13 @@ No. They look alike, judged by a 64-bit difference hash, but they are not byte-i
 <details>
 <summary><b>Where is my data stored? Does anything leave my computer?</b></summary>
 
-Scan history is a local SQLite database in `~/Library/Application Support/Storage Clinic` on macOS, or `%LOCALAPPDATA%\Storage Clinic` on Windows. Nothing is uploaded. The only network request is **Check for updates**, and only when you click it.
+Scan history is a local SQLite database in `~/Library/Application Support/Storage Clinic` on macOS, or `%LOCALAPPDATA%\Storage Clinic` on Windows. Nothing is uploaded. The only network requests are **Check for updates** and **Update**, and only when you click them.
+</details>
+
+<details>
+<summary><b>How do updates work? Are they safe?</b></summary>
+
+When you click **Check for updates**, the app asks GitHub for the latest release. If it's newer, **Update to x.y.z** downloads only the file for your computer, plus a checksum list signed by the release workflow. The app checks that signature against the public key built into it, and the file against the list. It installs only if both match: on Windows it runs the setup silently, on macOS it swaps the app in place, then it reopens. Your scans and settings stay where they are. Portable `.exe` and development builds open the release page instead.
 </details>
 
 <details>

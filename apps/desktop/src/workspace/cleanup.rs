@@ -159,6 +159,22 @@ impl Cleanup {
             sum.saturating_add(item.entry.proof.logical_bytes)
         });
         let count = self.queue.len();
+        // Empties the whole queue at once; like each row's ×, nothing moves.
+        let clear =
+            (count > 1).then(|| {
+                let ids: Vec<i64> = self.queue.iter().map(|item| item.id).collect();
+                let button = ui::with_tooltip(
+                    ui::button("clear-queue", "Clear all", Variant::Ghost, !self.busy, true),
+                    "Remove every item from the queue. Nothing is moved.",
+                );
+                if self.busy {
+                    button
+                } else {
+                    button.on_click(cx.listener(move |workspace, _, _, cx| {
+                        workspace.remove_cleanup(ids.clone(), cx)
+                    }))
+                }
+            });
         let mut tray = div()
             .flex()
             .flex_col()
@@ -175,7 +191,14 @@ impl Cleanup {
                     .items_center()
                     .justify_between()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Queue"))
-                    .child(ui::caption(count.to_string())),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .children(clear)
+                            .child(ui::caption(count.to_string())),
+                    ),
             );
         if self.queue.is_empty() {
             tray = tray.child(

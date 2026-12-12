@@ -583,6 +583,25 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         settle(&mut cx);
     }
     capture(&mut cx, window.into(), &shots.join("files-scrolled.png"))?;
+
+    // Clear all empties the queue in one step, and nothing moves.
+    window.update(&mut cx, |workspace, _, cx| {
+        let ids = workspace
+            .cleanup
+            .queued()
+            .iter()
+            .map(|item| item.id)
+            .collect();
+        workspace.remove_cleanup(ids, cx);
+    })?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let left = window.update(&mut cx, |workspace, _, _| workspace.cleanup.queued_count())?;
+    ensure(
+        left == 0,
+        &format!("Clear all empties the queue: {left} left"),
+    )?;
     Ok(())
 }
 

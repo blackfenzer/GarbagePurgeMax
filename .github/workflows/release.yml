@@ -81,3 +81,33 @@ jobs:
           exe="dist/Storage-Clinic-$version-windows-${{ matrix.arch }}.exe"
           cp "target/${{ matrix.triple }}/release/storage-clinic.exe" "$exe"
           gh release upload "$GITHUB_REF_NAME" "$exe" "dist/Storage-Clinic-$version-windows-${{ matrix.arch }}-setup.exe" -R "$GITHUB_REPOSITORY" --clobber
+
+  # Signs a checksum list of every download, so the app's one-click update installs only
+  # files from this workflow. The private key is the UPDATE_SIGNING_KEY secret (an Ed25519
+  # PEM); its public half is UPDATE_PUBLIC_KEY in apps/desktop/src/workspace/update.rs.
+  sign:
+    needs: [macos, windows]
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+    steps:
+      - name: Sign the checksums
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATE_SIGNING_KEY" ]; then
+            echo "::error::Add the UPDATE_SIGNING_KEY secret; without it the app cannot update itself to this release."
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          manifest="Storage-Clinic-$version-checksums.txt"
+          mkdir dist && cd dist
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --pattern "Storage-Clinic-$version-*"
+          rm -f "$manifest" "$manifest.sig"
+          { echo "Storage Clinic $version"; sha256sum Storage-Clinic-*; } > "$manifest"
+          key="$RUNNER_TEMP/update-signing-key.pem"
+          (umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key")
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "$manifest" -out "$manifest.sig"
+          rm -f "$key"
+          cat "$manifest"
+          gh release upload "$GITHUB_REF_NAME" "$manifest" "$manifest.sig" -R "$GITHUB_REPOSITORY" --clobber
