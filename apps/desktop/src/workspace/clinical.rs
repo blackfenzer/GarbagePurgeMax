@@ -68,6 +68,8 @@ const WORKER_CHOICES: [(&str, usize); 4] = [
 ];
 
 /// The top bar's controls all share this height.
+/// The command that registers Clinical's MCP server with Claude Code.
+const CLAUDE_SETUP: &str = "claude mcp add clinical clinical-mcp";
 const BAR_HEIGHT: f32 = 36.;
 /// How long a tab takes to fade in.
 const TAB_FADE: Duration = Duration::from_millis(220);
@@ -473,6 +475,58 @@ impl Workspace {
             }
         };
 
+        // Claude (MCP): off until the user turns it on.
+        let claude_switch = ui::switch("claude-remote", preferences.claude_remote).on_click(
+            cx.listener(|workspace, _, window, cx| {
+                workspace.change_preferences(cx, |preferences| {
+                    preferences.claude_remote = !preferences.claude_remote;
+                });
+                workspace.sync_claude_remote(window, cx);
+            }),
+        );
+        let (claude_status, claude_dot) = match (&self.claude_remote, &self.claude_remote_error) {
+            (_, Some(error)) => (
+                format!("Could not open the connection: {error}"),
+                ui::Tone::Danger,
+            ),
+            (Some(_), None) => (
+                "On · Claude on this computer can connect".to_string(),
+                ui::Tone::Safe,
+            ),
+            (None, None) => ("Off · nothing is listening".to_string(), ui::Tone::Neutral),
+        };
+        let setup = CLAUDE_SETUP;
+        let claude_setup = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .px(px(10.))
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .bg(color(ui::SUBTLE))
+                    .border_1()
+                    .border_color(color(ui::BORDER))
+                    .font_family(ui::PATH_FONT)
+                    .text_xs()
+                    .text_color(color(ui::TEXT))
+                    .truncate()
+                    .child(setup),
+            )
+            .child(
+                ui::with_tooltip(
+                    ui::icon_button("claude-copy", IconName::Copy),
+                    "Copy the command that adds Clinical to Claude Code",
+                )
+                .on_click(cx.listener(move |workspace, _, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(setup.into()));
+                    workspace.show_toast("Copied. Run it in a terminal.".into(), None, cx);
+                })),
+            );
+
         let body = div()
             .flex()
             .flex_col()
@@ -542,6 +596,36 @@ impl Workspace {
                     .child(workers),
             )
             .child(analysis_button)
+            .child(ui::divider())
+            .child(section("Claude (MCP)"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(row(
+                        "Let Claude connect",
+                        Some((
+                            "claude-hint",
+                            "Lets Claude Code read your scans and show, queue or, after you say yes \
+                             in chat, move files through the clinical-mcp server. Only programs on \
+                             this computer with this session's secret key can connect.",
+                        )),
+                    ))
+                    .child(claude_switch),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::dot(claude_dot))
+                    .child(ui::caption(claude_status)),
+            )
+            .child(claude_setup)
+            .child(ui::caption(
+                "Install the server once with cargo install --locked --path apps/clinical-mcp.",
+            ))
             .child(ui::divider())
             .child(section("About"))
             .child(

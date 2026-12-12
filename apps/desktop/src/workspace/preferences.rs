@@ -22,6 +22,8 @@ pub(super) struct Preferences {
     pub terms_accepted: u32,
     /// The file table's shown columns, one bit per `FileColumn::ALL` position.
     pub file_columns: u16,
+    /// Lets `clinical-mcp` reach the app over its local remote. Off until turned on.
+    pub claude_remote: bool,
 }
 
 impl Default for Preferences {
@@ -32,6 +34,7 @@ impl Default for Preferences {
             auto_analyze: true,
             terms_accepted: 0,
             file_columns: columns_mask(&FileColumn::DEFAULT),
+            claude_remote: false,
         }
     }
 }
@@ -54,6 +57,7 @@ impl Preferences {
                 }
                 ("smart_scope", flag) => preferences.smart_scope = flag != "0",
                 ("auto_analyze", flag) => preferences.auto_analyze = flag != "0",
+                ("claude_remote", flag) => preferences.claude_remote = flag == "1",
                 ("file_columns", mask) => {
                     if let Ok(mask) = mask.parse() {
                         preferences.file_columns = mask;
@@ -70,12 +74,13 @@ impl Preferences {
 
     pub(super) fn save(&self) {
         let text = format!(
-            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\nfile_columns={}\n",
+            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\nfile_columns={}\nclaude_remote={}\n",
             self.analysis_workers,
             u8::from(self.smart_scope),
             u8::from(self.auto_analyze),
             self.terms_accepted,
-            self.file_columns
+            self.file_columns,
+            u8::from(self.claude_remote)
         );
         let saved = storage::database_path().and_then(|database| {
             fs::create_dir_all(

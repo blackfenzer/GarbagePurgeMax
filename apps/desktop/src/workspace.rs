@@ -85,6 +85,10 @@ pub(crate) struct Workspace {
     _searches: Vec<Subscription>,
     /// The item Claude is pointing at in the Space tab and what it says about it.
     ai_tour: Option<(std::path::PathBuf, String)>,
+    /// The running Claude connection, while Settings has it on; dropping it stops it.
+    claude_remote: Option<Task<()>>,
+    /// Why the Claude connection could not open.
+    claude_remote_error: Option<String>,
 }
 
 /// How long a toast stays up unless dismissed or followed.
@@ -133,6 +137,13 @@ impl Render for Workspace {
 
 impl Workspace {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut workspace = Self::build(window, cx);
+        // The headless smoke run drives `handle_remote` directly instead.
+        workspace.sync_claude_remote(window, cx);
+        workspace
+    }
+
+    fn build(window: &mut Window, cx: &mut Context<Self>) -> Self {
         theme::apply(cx);
         let mut overview = overview::SavedOverview::default();
         overview.load(cx);
@@ -160,10 +171,6 @@ impl Workspace {
                 }
             }),
         ];
-        // The headless smoke run drives `handle_remote` directly instead.
-        if !cfg!(feature = "ui-smoke") {
-            remote::start(window, cx);
-        }
         Self {
             space_map: space_map::SpaceMap::new(window, cx),
             preferences,
@@ -192,6 +199,8 @@ impl Workspace {
             history_search,
             _searches: searches,
             ai_tour: None,
+            claude_remote: None,
+            claude_remote_error: None,
         }
     }
 

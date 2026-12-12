@@ -9,7 +9,7 @@ use std::sync::mpsc::TryRecvError;
 use std::time::Duration;
 
 use clinical_remote::{Command, Finding, Reply, Tab as RemoteTab};
-use gpui_kit::{Context, Window};
+use gpui_kit::{Context, Task, Window};
 use serde_json::json;
 
 use super::clinical::Tab;
@@ -19,21 +19,14 @@ use super::{Page, Workspace};
 /// How often the app picks up remote commands.
 const POLL: Duration = Duration::from_millis(80);
 
-/// Starts the remote and answers its commands on the main thread for as long as the window
-/// lives. Without a data folder or a free port the app simply runs without it.
-pub(super) fn start(window: &mut Window, cx: &mut Context<Workspace>) {
-    let incoming = match clinical_remote::data_dir().and_then(|data| clinical_remote::serve(&data))
-    {
-        Ok(incoming) => incoming,
-        Err(error) => {
-            log::warn!("The AI remote is off: {error}");
-            return;
-        }
-    };
-    cx.spawn_in(window, async move |workspace, cx| {
+/// Starts the remote. The returned task owns it and answers commands on the main thread;
+/// dropping the task stops listening and removes the ticket.
+pub(super) fn start(window: &mut Window, cx: &mut Context<Workspace>) -> std::io::Result<Task<()>> {
+    let remote = clinical_remote::data_dir().and_then(|data| clinical_remote::serve(&data))?;
+    Ok(cx.spawn_in(window, async move |workspace, cx| {
         loop {
             loop {
-                match incoming.try_recv() {
+                match remote.incoming.try_recv() {
                     Ok(request) => {
                         let reply = workspace
                             .update_in(cx, |workspace, window, cx| {
@@ -48,11 +41,31 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<Workspace>) {
             }
             cx.background_executor().timer(POLL).await;
         }
-    })
-    .detach();
+    }))
 }
 
 impl Workspace {
+    /// Starts or stops the remote to match the Settings switch.
+    pub(super) fn sync_claude_remote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = self.preferences.claude_remote && !cfg!(feature = "ui-smoke");
+        if !wanted {
+            self.claude_remote = None;
+            self.claude_remote_error = None;
+        } else if self.claude_remote.is_none() {
+            match start(window, cx) {
+                Ok(task) => {
+                    self.claude_remote = Some(task);
+                    self.claude_remote_error = None;
+                }
+                Err(error) => {
+                    log::warn!("Could not open the Claude connection: {error}");
+                    self.claude_remote_error = Some(error.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// Carries out one remote command, as the matching button would.
     pub(super) fn handle_remote(
         &mut self,
@@ -100,7 +113,17 @@ impl Workspace {
                     ))
                 }
             }
-            Command::RunImageCheck => match self.results.saved_scan().cloned() {
+            Command::RunImageCheck => match self.results.saved_scan().cloned().or_else(|| {
+                // With nothing open, the check runs on the newest saved scan.
+                let newest = super::storage::open()
+                    .ok()?
+                    .scans(1, 0)
+                    .ok()?
+                    .into_iter()
+                    .next()?;
+                self.results.open_saved(newest.clone(), cx);
+                Some(newest)
+            }) {
                 None => Reply::refused("No scan is open"),
                 Some(_) if !self.can_start_scan() => {
                     Reply::refused("A scan, check or cleanup is already running")
@@ -166,16 +189,49 @@ impl Workspace {
         note: Option<String>,
         cx: &mut Context<Self>,
     ) -> Reply {
+        if let Err(refusal) = self.open_scan_with(&path, cx) {
+            return refusal;
+        }
         self.open_tab(Tab::Space, cx);
         self.results.clear_selection();
         if !self.space_map.reveal(&path, cx) {
             return Reply::refused(format!(
-                "{} is not inside the open scan. Open or start a scan of its folder first.",
+                "{} is not inside the open scan. Start a scan of its folder first.",
                 path.display()
             ));
         }
         self.ai_tour = note.map(|note| (path.clone(), note));
         Reply::ok(format!("Showing {}", path.display()))
+    }
+
+    /// Opens the newest saved scan that holds `path`, unless the open scan already does, as
+    /// History's Open button would.
+    fn open_scan_with(
+        &mut self,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Reply> {
+        if self
+            .results
+            .saved_scan()
+            .is_some_and(|scan| path.starts_with(&scan.root))
+        {
+            return Ok(());
+        }
+        let scans = super::storage::open()
+            .and_then(|store| store.scans(500, 0).map_err(std::io::Error::other))
+            .map_err(|error| Reply::refused(format!("Could not read the saved scans: {error}")))?;
+        let scan = scans
+            .into_iter()
+            .find(|scan| path.starts_with(&scan.root))
+            .ok_or_else(|| {
+                Reply::refused(format!(
+                    "No saved scan holds {}. Start a scan of its folder first.",
+                    path.display()
+                ))
+            })?;
+        self.results.open_saved(scan, cx);
+        Ok(())
     }
 
     fn remote_queue(
@@ -184,12 +240,15 @@ impl Workspace {
         reason: String,
         cx: &mut Context<Self>,
     ) -> Reply {
+        let Some(first) = items.first() else {
+            return Reply::refused("Nothing to queue");
+        };
+        if let Err(refusal) = self.open_scan_with(&first.path.clone(), cx) {
+            return refusal;
+        }
         let Some(scan) = self.results.saved_scan().cloned() else {
             return Reply::refused("No scan is open");
         };
-        if items.is_empty() {
-            return Reply::refused("Nothing to queue");
-        }
         if self.cleanup.busy || !self.can_start_scan() {
             return Reply::refused("A scan, check or cleanup is running; try again when it ends");
         }

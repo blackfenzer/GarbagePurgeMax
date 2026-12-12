@@ -15,8 +15,10 @@ History).
 
 2. Add this folder as a plugin (for example with `/plugin` and a local marketplace, or
    `claude --plugin-dir plugins/clinical`).
-3. Open Clinical. The app writes `remote.json` (port and a random token, readable only by
-   you) into its data folder; the server reads it to reach the app on `127.0.0.1`.
+3. Open Clinical and turn on **Settings → Claude (MCP) → Let Claude connect**. The app then
+   writes `remote.json` (port and a random token, readable only by you) into its data
+   folder; the server reads it to reach the app on `127.0.0.1`. Reading scans works with
+   the switch off.
 
 `STORAGE_CLINIC_DATA_DIR` points both the app and the server at another data folder.
 

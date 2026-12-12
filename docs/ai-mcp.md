@@ -19,6 +19,13 @@ an AI read Clinical's results and drive the running app. The Claude Code plugin 
   `search_in_app`, `start_scan`, `run_image_check`, `queue_for_cleanup`,
   `move_queue_to_trash`.
 
+## Turning it on
+
+The remote is off until **Settings → Claude (MCP) → Let Claude connect** is switched on
+(saved as `claude_remote=1` in the preferences). Off, nothing listens and no ticket exists;
+switching it off drops the listener and removes `remote.json`. The section shows whether it
+is listening and copies `claude mcp add clinical clinical-mcp` for setup.
+
 ## Cleanup rules
 
 - `queue_for_cleanup` only queues. Exact duplicates are checked against their kept copy;

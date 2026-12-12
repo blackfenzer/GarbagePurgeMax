@@ -157,10 +157,30 @@ pub struct Incoming {
     pub reply: mpsc::Sender<Reply>,
 }
 
-/// Starts listening and writes the ticket into `data_dir`. Commands arrive on the returned
-/// channel; the app answers each on its `reply` sender.
-pub fn serve(data_dir: &Path) -> io::Result<mpsc::Receiver<Incoming>> {
+/// A listening remote. Dropping it stops listening, closes nothing already answered, and
+/// removes the ticket so clients see the app as unreachable.
+pub struct Remote {
+    /// Commands from clients; the app answers each on its `reply` sender.
+    pub incoming: mpsc::Receiver<Incoming>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ticket: PathBuf,
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = fs::remove_file(&self.ticket);
+    }
+}
+
+/// How often the listener checks whether it should stop.
+const STOP_POLL: Duration = Duration::from_millis(100);
+
+/// Starts listening and writes the ticket into `data_dir`.
+pub fn serve(data_dir: &Path) -> io::Result<Remote> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?;
+    // Non-blocking accepts let the listener notice `stop` without a connection arriving.
+    listener.set_nonblocking(true)?;
     let ticket = Ticket {
         port: listener.local_addr()?.port(),
         token: new_token()?,
@@ -170,11 +190,24 @@ pub fn serve(data_dir: &Path) -> io::Result<mpsc::Receiver<Incoming>> {
     let (send, receive) = mpsc::channel();
     let token = ticket.token;
     let clients = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopping = std::sync::Arc::clone(&stop);
     std::thread::Builder::new()
         .name("clinical-remote".into())
         .spawn(move || {
             use std::sync::atomic::Ordering;
-            for stream in listener.incoming().flatten() {
+            while !stopping.load(Ordering::SeqCst) {
+                let stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(STOP_POLL);
+                        continue;
+                    }
+                    Err(_) => continue,
+                };
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
                 if clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
                     clients.fetch_sub(1, Ordering::SeqCst);
                     continue;
@@ -193,7 +226,11 @@ pub fn serve(data_dir: &Path) -> io::Result<mpsc::Receiver<Incoming>> {
                 }
             }
         })?;
-    Ok(receive)
+    Ok(Remote {
+        incoming: receive,
+        stop,
+        ticket: data_dir.join(TICKET_FILE),
+    })
 }
 
 fn serve_client(stream: TcpStream, token: &str, send: &mpsc::Sender<Incoming>) {
@@ -296,7 +333,7 @@ pub fn read_ticket(data_dir: &Path) -> io::Result<Ticket> {
     let text = fs::read_to_string(data_dir.join(TICKET_FILE)).map_err(|error| {
         io::Error::new(
             error.kind(),
-            "Clinical is not running (no remote.json). Open the app first.",
+            "Clinical is not reachable. Open the app and turn on Settings > Claude (MCP) > Let Claude connect.",
         )
     })?;
     serde_json::from_str(&text).map_err(io::Error::other)
@@ -308,7 +345,7 @@ pub fn send(data_dir: &Path, command: Command) -> io::Result<Reply> {
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, ticket.port)).map_err(|error| {
         io::Error::new(
             error.kind(),
-            "Clinical is not running or its remote is closed. Open the app first.",
+            "Clinical is not reachable. Open the app and turn on Settings > Claude (MCP) > Let Claude connect.",
         )
     })?;
     stream.set_read_timeout(Some(REPLY_TIMEOUT + Duration::from_secs(5)))?;
@@ -331,9 +368,11 @@ mod tests {
     #[test]
     fn a_client_reaches_the_app_only_with_the_ticket() -> io::Result<()> {
         let data = tempfile::tempdir()?;
-        let incoming = serve(data.path())?;
+        let remote = serve(data.path())?;
+        let stop = std::sync::Arc::clone(&remote.stop);
+        let ticket_file = remote.ticket.clone();
         std::thread::spawn(move || {
-            for request in incoming {
+            for request in remote.incoming.iter() {
                 let answer = match request.command {
                     Command::Status => {
                         Reply::ok("ready").with_data(serde_json::json!({"tab": "space"}))
@@ -354,6 +393,21 @@ mod tests {
         let refused = send(data.path(), Command::Status)?;
         assert!(!refused.ok);
         assert!(refused.message.contains("Wrong token"));
+
+        // Stopping removes the ticket, so clients find the app unreachable.
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::fs::remove_file(&ticket_file)?;
+        assert!(send(data.path(), Command::Status).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn dropping_the_remote_removes_its_ticket() -> io::Result<()> {
+        let data = tempfile::tempdir()?;
+        let remote = serve(data.path())?;
+        assert!(read_ticket(data.path()).is_ok());
+        drop(remote);
+        assert!(read_ticket(data.path()).is_err());
         Ok(())
     }
 
@@ -380,7 +434,7 @@ mod tests {
     fn the_ticket_is_private_to_its_owner() -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt as _;
         let data = tempfile::tempdir()?;
-        let _incoming = serve(data.path())?;
+        let _remote = serve(data.path())?;
         let mode = fs::metadata(data.path().join(TICKET_FILE))?
             .permissions()
             .mode();
