@@ -153,52 +153,132 @@ fn activity(workspace: &Workspace, cx: &Context<Workspace>) -> Option<Div> {
 fn capacity_header(workspace: &Workspace) -> Option<Div> {
     let scan = workspace.results.saved_scan()?;
     let map = &workspace.space_map;
-    let (figure, of, whole) = match map.disk() {
-        Some(disk) if disk.capacity_bytes > 0 => (
-            format_bytes(disk.capacity_bytes.saturating_sub(disk.available_bytes)),
-            format!("used of {}", format_bytes(disk.capacity_bytes)),
+    let scanned = scan.progress.logical_bytes;
+    // The big figure is the scanned folder; the disk it lives on goes in the tooltip.
+    let disk = map.disk().filter(|disk| disk.capacity_bytes > 0);
+    let scale = match disk {
+        Some(disk) => Scale::stretched(
+            scanned,
+            disk.capacity_bytes.saturating_sub(disk.available_bytes),
             disk.capacity_bytes,
         ),
-        _ => (
-            format_bytes(scan.progress.logical_bytes),
-            "scanned".to_string(),
-            scan.progress.logical_bytes,
-        ),
+        None => Scale::stretched(scanned, scanned, scanned),
     };
+    let disk_line = disk.map_or_else(
+        || "Disk space was not read for this scan".to_string(),
+        |disk| {
+            format!(
+                "This disk: {} used of {} · {} free",
+                format_bytes(disk.capacity_bytes.saturating_sub(disk.available_bytes)),
+                format_bytes(disk.capacity_bytes),
+                format_bytes(disk.available_bytes),
+            )
+        },
+    );
     let root_name = scan.root.file_name().map_or_else(
         || scan.root.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     );
     let facts = summary_line(scan.progress, scan.cancelled, scan.large_file_count);
+
+    // The scanned folder's own space is drawn wide and the rest of the disk squeezed, like a
+    // broken axis, so a small folder on a big disk still shows where its space went.
     let mut bar = div()
         .flex()
-        .flex_1()
-        .flex_basis(px(320.))
-        .gap(px(2.))
+        .w_full()
         .h(px(8.))
-        .mb(px(10.))
         .rounded_full()
         .overflow_hidden()
         .bg(color(ui::ROW_LINE));
+    let mut drawn = 0.0_f32;
     for (position, ((name, bytes), hex)) in
         map.root_entries().iter().zip(CAPACITY_COLORS).enumerate()
     {
-        let share = fraction(*bytes, whole);
-        if share <= 0.0 {
+        let width = scale.width(*bytes, scanned);
+        if width <= 0.0 {
             continue;
         }
+        drawn += width;
         bar = bar.child(ui::with_tooltip(
             div()
                 .id(("capacity", position))
                 .h_full()
-                .w(relative(share))
-                // A tiny scan on a big disk still shows where its space went.
+                .w(relative(width))
                 .min_w(px(3.))
-                .when(position == 0, |segment| segment.rounded_l_full())
                 .bg(color(hex)),
             format!("{name} · {}", format_bytes(*bytes)),
         ));
     }
+    // Whatever the largest boxes leave of the folder, then the rest of the disk.
+    let folder_rest = (scale.position(scanned) - drawn).max(0.0);
+    if folder_rest > 0.0 {
+        bar = bar.child(div().h_full().w(relative(folder_rest)).bg(color(0xc7d2fe)));
+    }
+    if let Some(disk) = disk {
+        let used = disk.capacity_bytes.saturating_sub(disk.available_bytes);
+        let other = scale.position(used) - scale.position(scanned);
+        if other > 0.0 {
+            bar = bar.child(ui::with_tooltip(
+                div()
+                    .id("capacity-other")
+                    .h_full()
+                    .w(relative(other))
+                    .bg(color(ui::CONTROL_BORDER)),
+                format!(
+                    "Everything else on this disk · {}",
+                    format_bytes(used.saturating_sub(scanned))
+                ),
+            ));
+        }
+        bar = bar.child(ui::with_tooltip(
+            div().id("capacity-free").h_full().flex_1(),
+            format!("Free · {}", format_bytes(disk.available_bytes)),
+        ));
+    }
+    // The axis ticks show only while the pointer is over the bar.
+    let mut ticks = div()
+        .relative()
+        .w_full()
+        .h(px(18.))
+        .mt(px(4.))
+        .opacity(0.)
+        .group_hover("capacity-bar", |ticks| ticks.opacity(1.));
+    for tick in scale.ticks() {
+        let label = div()
+            .text_size(px(10.))
+            .text_color(color(ui::MUTED))
+            .whitespace_nowrap()
+            .child(format_bytes(tick.bytes));
+        let mark = div().w(px(1.)).h(px(4.)).bg(color(ui::FAINT));
+        let placed = if tick.position >= 0.98 {
+            div()
+                .absolute()
+                .right_0()
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(mark)
+                .child(label)
+        } else {
+            div()
+                .absolute()
+                .left(relative(tick.position))
+                .flex()
+                .flex_col()
+                .child(mark)
+                .child(label)
+        };
+        ticks = ticks.child(placed);
+    }
+    let axis = div()
+        .id("capacity-axis")
+        .group("capacity-bar")
+        .flex_1()
+        .flex_basis(px(320.))
+        .pt(px(10.))
+        .child(bar)
+        .child(ticks);
+
     let header = div()
         .flex()
         .flex_wrap()
@@ -217,8 +297,9 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
                         .child(root_name)
                         .child(ui::info_hint("scan-facts", facts)),
                 )
-                .child(
+                .child(ui::with_tooltip(
                     div()
+                        .id("capacity-figure")
                         .flex()
                         .items_baseline()
                         .gap(px(6.))
@@ -226,12 +307,13 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
                             div()
                                 .text_size(px(28.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(figure),
+                                .child(format_bytes(scanned)),
                         )
-                        .child(div().text_color(color(ui::MUTED)).child(of)),
-                ),
+                        .child(div().text_color(color(ui::MUTED)).child("in this folder")),
+                    disk_line,
+                )),
         )
-        .child(bar);
+        .child(axis);
     let first_error = scan.first_error.clone().map(|error| {
         error_text(format!(
             "{} could not be read. First: {error}",
@@ -247,6 +329,104 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
             .child(header)
             .children(first_error),
     )
+}
+
+/// A tick under the capacity bar: where it sits (0..1) and the bytes it marks.
+#[derive(Debug, PartialEq)]
+struct Tick {
+    position: f32,
+    bytes: u64,
+}
+
+/// A broken-axis scale for the capacity bar. The scanned folder gets most of the width,
+/// in small even steps; the rest of the used disk and the free space share what is left,
+/// in big steps. Each zone is linear inside.
+#[derive(Debug)]
+struct Scale {
+    /// Zone ends in bytes and in bar width: scanned folder, rest of used, free.
+    bytes: [u64; 3],
+    widths: [f32; 3],
+}
+
+impl Scale {
+    /// Bar width the scanned folder gets when the disk is much bigger than it.
+    const FOLDER_WIDTH: f32 = 0.6;
+    /// The narrowest a non-empty outer zone is drawn.
+    const MIN_ZONE: f32 = 0.08;
+
+    fn stretched(scanned: u64, used: u64, capacity: u64) -> Self {
+        let used = used.max(scanned);
+        let capacity = capacity.max(used).max(1);
+        let linear = |bytes: u64| bytes as f32 / capacity as f32;
+        let mut folder =
+            linear(scanned).max(Self::FOLDER_WIDTH.min(if scanned > 0 { 1.0 } else { 0.0 }));
+        let other_bytes = used - scanned;
+        let free_bytes = capacity - used;
+        let outer = |bytes: u64| if bytes > 0 { Self::MIN_ZONE } else { 0.0 };
+        // Leave room for the outer zones' minimum widths.
+        folder = folder.min(1.0 - outer(other_bytes) - outer(free_bytes));
+        let left = 1.0 - folder;
+        let outer_total = (other_bytes + free_bytes).max(1) as f32;
+        let mut other = left * other_bytes as f32 / outer_total;
+        let mut free = left - other;
+        if other_bytes > 0 && other < Self::MIN_ZONE {
+            other = Self::MIN_ZONE;
+            free = left - other;
+        } else if free_bytes > 0 && free < Self::MIN_ZONE {
+            free = Self::MIN_ZONE;
+            other = left - free;
+        }
+        Self {
+            bytes: [scanned, used, capacity],
+            widths: [folder, other, free],
+        }
+    }
+
+    /// Where `bytes` from the start of the bar falls, 0..1.
+    fn position(&self, bytes: u64) -> f32 {
+        let mut start_bytes = 0;
+        let mut start = 0.0;
+        for (end_bytes, width) in self.bytes.into_iter().zip(self.widths) {
+            if bytes <= end_bytes {
+                let span = (end_bytes - start_bytes).max(1) as f32;
+                return start + width * (bytes - start_bytes) as f32 / span;
+            }
+            start_bytes = end_bytes;
+            start += width;
+        }
+        1.0
+    }
+
+    /// The width of a part of the scanned folder.
+    fn width(&self, bytes: u64, scanned: u64) -> f32 {
+        if scanned == 0 {
+            return 0.0;
+        }
+        self.widths[0] * (bytes.min(scanned) as f32 / scanned as f32)
+    }
+
+    /// Quarter steps across the folder, then the ends of the outer zones.
+    fn ticks(&self) -> Vec<Tick> {
+        let [scanned, used, capacity] = self.bytes;
+        let mut ticks: Vec<Tick> = (0..=4)
+            .map(|quarter| scanned / 4 * quarter + if quarter == 4 { scanned % 4 } else { 0 })
+            .map(|bytes| Tick {
+                position: self.position(bytes),
+                bytes,
+            })
+            .collect();
+        for bytes in [used, capacity] {
+            let position = self.position(bytes);
+            // Skip a tick that would sit on top of the one before it.
+            if ticks
+                .last()
+                .is_none_or(|last| position - last.position >= 0.07)
+            {
+                ticks.push(Tick { position, bytes });
+            }
+        }
+        ticks
+    }
 }
 
 /// What the details panel shows.
@@ -425,4 +605,40 @@ fn display_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::Scale;
+
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn a_small_folder_gets_most_of_the_bar_and_the_disk_is_squeezed() {
+        // 2 GiB scanned on a 1000 GiB disk with 500 GiB used.
+        let scale = Scale::stretched(2 * GIB, 500 * GIB, 1000 * GIB);
+        assert!((scale.position(2 * GIB) - Scale::FOLDER_WIDTH).abs() < 1e-4);
+        // Inside the folder the steps are even.
+        assert!((scale.position(GIB) - Scale::FOLDER_WIDTH / 2.0).abs() < 1e-4);
+        assert!((scale.position(1000 * GIB) - 1.0).abs() < 1e-4);
+        // Both outer zones stay visible.
+        assert!(scale.widths[1] >= Scale::MIN_ZONE && scale.widths[2] >= Scale::MIN_ZONE);
+        let ticks = scale.ticks();
+        assert_eq!(ticks.first().map(|tick| tick.bytes), Some(0));
+        assert_eq!(ticks.last().map(|tick| tick.bytes), Some(1000 * GIB));
+        assert!(
+            ticks
+                .windows(2)
+                .all(|pair| pair[0].position < pair[1].position)
+        );
+    }
+
+    #[test]
+    fn a_folder_bigger_than_the_stretch_keeps_its_true_share() {
+        let scale = Scale::stretched(800 * GIB, 900 * GIB, 1000 * GIB);
+        assert!((scale.position(800 * GIB) - 0.8).abs() < 1e-4);
+        // Without a disk reading the folder fills the bar.
+        let alone = Scale::stretched(5 * GIB, 5 * GIB, 5 * GIB);
+        assert!((alone.position(5 * GIB) - 1.0).abs() < 1e-4);
+    }
 }

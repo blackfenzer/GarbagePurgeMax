@@ -23,9 +23,10 @@ pub(crate) mod ui_smoke;
 mod update;
 
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
-    Context, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Styled as _, Task, Window, div, px,
+    AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task, Window, div, px,
 };
 
 gpui_kit::actions!(
@@ -76,6 +77,11 @@ pub(crate) struct Workspace {
     toast_timer: Option<Task<()>>,
     /// Keeps key bindings such as `FocusSearch` reachable when no field has focus.
     focus: FocusHandle,
+    /// The top bar's search on the Clean up tab; Space's lives in `results`.
+    clean_search: Entity<InputState>,
+    /// The top bar's search on the History tab.
+    history_search: Entity<InputState>,
+    _searches: Vec<Subscription>,
 }
 
 /// How long a toast stays up unless dismissed or followed.
@@ -101,7 +107,7 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|workspace, _: &FocusSearch, window, cx| {
-                let search = workspace.results.search_input().read(cx).focus_handle(cx);
+                let search = workspace.search_input().read(cx).focus_handle(cx);
                 window.focus(&search, cx);
             }))
             // The app's Root sets this too; repeating it here keeps offscreen smoke windows,
@@ -133,6 +139,24 @@ impl Workspace {
         let preferences = preferences::Preferences::load();
         let mut results = results::Results::new(window, cx);
         results.set_columns(&preferences.file_columns(), cx);
+        // Each tab keeps its own search, so typing on one never changes another.
+        let clean_search = cx.new(|cx| InputState::new(window, cx).placeholder("Find in Clean up"));
+        let history_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find in History"));
+        let searches = vec![
+            cx.subscribe(&clean_search, |workspace, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let query = input.read(cx).value().to_string();
+                    workspace.review.set_search(&query, cx);
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&history_search, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
             space_map: space_map::SpaceMap::new(window, cx),
             preferences,
@@ -157,6 +181,18 @@ impl Workspace {
                 window.focus(&focus, cx);
                 focus
             },
+            clean_search,
+            history_search,
+            _searches: searches,
+        }
+    }
+
+    /// The top bar's search for the open tab.
+    fn search_input(&self) -> &Entity<InputState> {
+        match self.tab {
+            clinical::Tab::Space => self.results.search_input(),
+            clinical::Tab::CleanUp => &self.clean_search,
+            clinical::Tab::History => &self.history_search,
         }
     }
 

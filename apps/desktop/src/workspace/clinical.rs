@@ -87,11 +87,18 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         }
     };
     // Each tab fades and rises in; the id changes with the tab so the animation reruns.
-    let body = div().relative().size_full().child(body).with_animation(
-        ("tab-fade", tab as usize),
-        Animation::new(TAB_FADE).with_easing(ease_out_quint()),
-        |body, progress| body.opacity(progress).top(px((1. - progress) * 6.)),
-    );
+    // The headless smoke window never advances it, so its captures skip the fade.
+    let body = div().relative().size_full().child(body);
+    let body = if cfg!(feature = "ui-smoke") {
+        body.into_any_element()
+    } else {
+        body.with_animation(
+            ("tab-fade", tab as usize),
+            Animation::new(TAB_FADE).with_easing(ease_out_quint()),
+            |body, progress| body.opacity(progress).top(px((1. - progress) * 6.)),
+        )
+        .into_any_element()
+    };
     div()
         .flex()
         .flex_col()
@@ -199,7 +206,7 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         .child(tabs)
         .child(
             div().flex_1().min_w(px(220.)).max_w(px(420.)).child(
-                ui::search_box(workspace.results.search_input())
+                ui::search_box(workspace.search_input())
                     .h(px(BAR_HEIGHT))
                     .py_0(),
             ),

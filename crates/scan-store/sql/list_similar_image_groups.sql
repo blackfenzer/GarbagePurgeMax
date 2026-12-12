@@ -9,5 +9,7 @@ WHERE similar_image_groups.scan_id = :scan_id
          AND updated_unix_ms >= (SELECT started_unix_ms FROM scans WHERE id = :scan_id))
 GROUP BY group_id
 HAVING COUNT(*) > 1
+   -- A search keeps groups with at least one matching path.
+   AND (:search = '' OR SUM(instr(lower(display_path), lower(:search)) > 0) > 0)
 ORDER BY group_bytes DESC, group_id
 LIMIT :limit OFFSET :offset;

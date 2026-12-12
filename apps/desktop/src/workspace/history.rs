@@ -11,8 +11,27 @@ use super::{Page, Workspace, storage};
 
 const PAGE_SIZE: u32 = 20;
 
+/// Which History filter's menu is open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FilterMenu {
+    Folder,
+    Type,
+    From,
+    To,
+}
+
 #[derive(Default)]
 pub(super) struct History {
+    /// Only scans of this root and items moved from inside it.
+    pub(super) folder: Option<std::path::PathBuf>,
+    /// Only moved items of this file type; scans have no type, so they hide.
+    pub(super) file_type: Option<&'static str>,
+    pub(super) menu: Option<FilterMenu>,
+    /// The first and last month shown, as `year * 12 + month - 1`; either end may stay open.
+    pub(super) from_month: Option<i32>,
+    pub(super) to_month: Option<i32>,
+    /// The tab's scroll position, for its back-to-top button.
+    pub(super) scroll: gpui_kit::ScrollHandle,
     scans: Vec<SavedScan>,
     has_next: bool,
     pub(super) loading: bool,

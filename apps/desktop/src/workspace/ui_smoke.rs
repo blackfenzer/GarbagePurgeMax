@@ -392,6 +392,74 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         settle(&mut cx);
         capture(&mut cx, window.into(), &shots.join(format!("{name}.png")))?;
     }
+    // Clean up's search narrows Clean up only; Space's search stays as it was.
+    let mut found = Vec::new();
+    for query in ["no-such-name", "trip"] {
+        window.update(&mut cx, |workspace, _, cx| {
+            workspace.show_page(Page::Review);
+            workspace
+                .review
+                .show(super::review::ReviewKind::ExactDuplicates, cx);
+            workspace.review.set_search(query, cx);
+        })?;
+        for _ in 0..5 {
+            settle(&mut cx);
+        }
+        found.push(window.update(&mut cx, |workspace, _, cx| {
+            (
+                workspace.review.group_count(),
+                workspace
+                    .results
+                    .search_input()
+                    .read(cx)
+                    .value()
+                    .to_string(),
+            )
+        })?);
+    }
+    ensure(
+        found == [(0, String::new()), (1, String::new())],
+        &format!("Clean up search alone narrows its groups: {found:?}"),
+    )?;
+    capture(&mut cx, window.into(), &shots.join("clean-up-search.png"))?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.review.set_search("", cx)
+    })?;
+
+    // History by month, narrowed to one scanned folder, with the folder menu open.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.show_page(Page::History);
+        workspace.load_page(Page::History, cx);
+    })?;
+    settle(&mut cx);
+    window.update(&mut cx, |workspace, _, cx| {
+        let root = workspace
+            .history
+            .scans()
+            .first()
+            .map(|scan| scan.root.clone());
+        workspace.history.folder = root;
+        workspace.history.menu = Some(super::history::FilterMenu::Folder);
+        cx.notify();
+    })?;
+    settle(&mut cx);
+    capture(&mut cx, window.into(), &shots.join("history-filtered.png"))?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.history.folder = None;
+        workspace.history.menu = None;
+        cx.notify();
+    })?;
+
+    // Scrolled down the files table, the back-to-top button shows.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.open_tab(Tab::Space, cx);
+        workspace.results.scroll_files_to(60);
+        cx.notify();
+    })?;
+    for _ in 0..3 {
+        settle(&mut cx);
+    }
+    capture(&mut cx, window.into(), &shots.join("files-scrolled.png"))?;
     Ok(())
 }
 

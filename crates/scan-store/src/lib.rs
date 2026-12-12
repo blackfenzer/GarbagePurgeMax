@@ -320,16 +320,30 @@ impl ScanStore {
         limit: u32,
         offset: u64,
     ) -> rusqlite::Result<Vec<DirectoryRecord>> {
+        self.empty_directories_matching(scan_id, "", limit, offset)
+    }
+
+    /// Empty folders whose path contains `search`, ignoring case; an empty search keeps all.
+    pub fn empty_directories_matching(
+        &self,
+        scan_id: i64,
+        search: &str,
+        limit: u32,
+        offset: u64,
+    ) -> rusqlite::Result<Vec<DirectoryRecord>> {
         let mut statement = self.0.prepare_cached(
-            "SELECT path_key FROM directories WHERE scan_id = ?1 AND empty = 1 AND path_key NOT IN (SELECT source_key FROM cleanup_items WHERE state IN ('moving', 'trashed', 'restoring') AND updated_unix_ms >= (SELECT started_unix_ms FROM scans WHERE id = ?1)) ORDER BY path_key LIMIT ?2 OFFSET ?3"
+            "SELECT path_key FROM directories WHERE scan_id = ?1 AND empty = 1 AND path_key NOT IN (SELECT source_key FROM cleanup_items WHERE state IN ('moving', 'trashed', 'restoring') AND updated_unix_ms >= (SELECT started_unix_ms FROM scans WHERE id = ?1)) AND (?4 = '' OR instr(lower(display_path), lower(?4)) > 0) ORDER BY path_key LIMIT ?2 OFFSET ?3"
         )?;
         statement
-            .query_map(params![scan_id, limit, sqlite_integer(offset)?], |row| {
-                Ok(DirectoryRecord {
-                    path: decode_path(row, 0)?,
-                    empty: Some(true),
-                })
-            })?
+            .query_map(
+                params![scan_id, limit, sqlite_integer(offset)?, search],
+                |row| {
+                    Ok(DirectoryRecord {
+                        path: decode_path(row, 0)?,
+                        empty: Some(true),
+                    })
+                },
+            )?
             .collect()
     }
 
@@ -442,7 +456,18 @@ impl ScanStore {
         limit: u32,
         offset: u64,
     ) -> rusqlite::Result<Vec<ReviewGroup>> {
-        self.review_groups(LIST_DUPLICATE_GROUPS, scan_id, limit, offset)
+        self.review_groups(LIST_DUPLICATE_GROUPS, scan_id, "", limit, offset)
+    }
+
+    /// Exact duplicate groups with a copy whose path contains `search`, ignoring case.
+    pub fn duplicate_groups_matching(
+        &self,
+        scan_id: i64,
+        search: &str,
+        limit: u32,
+        offset: u64,
+    ) -> rusqlite::Result<Vec<ReviewGroup>> {
+        self.review_groups(LIST_DUPLICATE_GROUPS, scan_id, search, limit, offset)
     }
 
     pub fn duplicate_group_files(
@@ -467,7 +492,18 @@ impl ScanStore {
         limit: u32,
         offset: u64,
     ) -> rusqlite::Result<Vec<ReviewGroup>> {
-        self.review_groups(LIST_SIMILAR_IMAGE_GROUPS, scan_id, limit, offset)
+        self.review_groups(LIST_SIMILAR_IMAGE_GROUPS, scan_id, "", limit, offset)
+    }
+
+    /// Similar-image groups with an image whose path contains `search`, ignoring case.
+    pub fn similar_image_groups_matching(
+        &self,
+        scan_id: i64,
+        search: &str,
+        limit: u32,
+        offset: u64,
+    ) -> rusqlite::Result<Vec<ReviewGroup>> {
+        self.review_groups(LIST_SIMILAR_IMAGE_GROUPS, scan_id, search, limit, offset)
     }
 
     /// Group members with their evidence, reference image first.
@@ -500,6 +536,7 @@ impl ScanStore {
         &self,
         query: &str,
         scan_id: i64,
+        search: &str,
         limit: u32,
         offset: u64,
     ) -> rusqlite::Result<Vec<ReviewGroup>> {
@@ -508,6 +545,7 @@ impl ScanStore {
             .query_map(
                 named_params! {
                     ":scan_id": scan_id,
+                    ":search": search,
                     ":limit": limit,
                     ":offset": sqlite_integer(offset)?
                 },
@@ -564,11 +602,12 @@ impl ScanStore {
         &self,
         scan_id: i64,
         scanned_at: SystemTime,
+        search: &str,
         mut visit: impl FnMut(FileRecord, CleanupCandidate),
     ) -> rusqlite::Result<()> {
         let query = format!("{LIST_FILES}ORDER BY 3 DESC, 1");
         let mut statement = self.0.prepare_cached(&query)?;
-        let mut rows = statement.query(named_params! {":scan_id": scan_id, ":search": "", ":file_type": "", ":modified_before": Option::<i64>::None, ":modified_before_nanos": Option::<u32>::None, ":folder_start": Option::<Vec<u8>>::None, ":folder_end": Option::<Vec<u8>>::None})?;
+        let mut rows = statement.query(named_params! {":scan_id": scan_id, ":search": search, ":file_type": "", ":modified_before": Option::<i64>::None, ":modified_before_nanos": Option::<u32>::None, ":folder_start": Option::<Vec<u8>>::None, ":folder_end": Option::<Vec<u8>>::None})?;
         while let Some(row) = rows.next()? {
             let file = file_record(row)?;
             if let Some(candidate) = cleanup_candidate(&file, scanned_at) {
@@ -584,7 +623,7 @@ impl ScanStore {
         scanned_at: SystemTime,
     ) -> rusqlite::Result<Vec<(FileRecord, CleanupCandidate)>> {
         let mut candidates = Vec::new();
-        self.visit_cleanup_candidates(scan_id, scanned_at, |file, candidate| {
+        self.visit_cleanup_candidates(scan_id, scanned_at, "", |file, candidate| {
             candidates.push((file, candidate))
         })?;
         Ok(candidates)

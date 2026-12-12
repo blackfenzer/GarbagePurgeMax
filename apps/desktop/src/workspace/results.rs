@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, FontWeight, Image,
@@ -73,6 +74,12 @@ impl Results {
         self.saved.is_some()
     }
 
+    /// Scrolls the files table to a row, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn scroll_files_to(&self, row: usize) {
+        self.list.scroll_to_item(row, ScrollStrategy::Top);
+    }
+
     /// The file search, shown in the top bar.
     pub(super) fn search_input(&self) -> &Entity<InputState> {
         &self.input
@@ -87,9 +94,7 @@ impl Results {
             cx.new(|cx| InputState::new(window, cx).placeholder("Find any file, type or folder"));
         let search = cx.subscribe(&input, |workspace, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                // The search lives in the top bar; results show on the Space tab, and the
-                // Space Map lights up matching boxes.
-                workspace.tab = super::clinical::Tab::Space;
+                // The Space tab's search: the files table and the Space Map's boxes follow it.
                 let query = input.read(cx).value();
                 workspace.space_map.search_for(query.trim());
                 if workspace.results.saved.is_some() {
@@ -518,22 +523,60 @@ impl Results {
             .h(px(rows.min(VISIBLE_ROWS) as f32 * ROW_HEIGHT))
             .into_any_element()
         };
+        // Scrolling the rows notifies this view, so the button follows the scroll position.
+        let scrolled = rows > 0 && self.list.0.borrow().base_handle.offset().y < px(-1.);
+        let to_top = scrolled.then(|| {
+            ui::with_tooltip(
+                div()
+                    .id("files-to-top")
+                    .absolute()
+                    .right(px(16.))
+                    .bottom(px(16.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(36.))
+                    .rounded_full()
+                    .bg(color(ui::WHITE))
+                    .border_1()
+                    .border_color(color(ui::CONTROL_BORDER))
+                    .shadow_md()
+                    .text_color(color(ui::INK))
+                    .cursor_pointer()
+                    .hover(|button| button.bg(color(ui::SURFACE)))
+                    .child(Icon::new(IconName::ArrowUp).small()),
+                "Back to top",
+            )
+            .on_click(cx.listener(|workspace, _, _, cx| {
+                workspace
+                    .results
+                    .list
+                    .scroll_to_item(0, ScrollStrategy::Top);
+                cx.notify();
+            }))
+        });
         div()
-            .id("file-table")
+            .relative()
             .w_full()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .border_t_1()
-            .border_color(color(ui::BORDER))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
+                    .id("file-table")
                     .w_full()
-                    .min_w(px(width))
-                    .child(header)
-                    .child(body),
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .border_t_1()
+                    .border_color(color(ui::BORDER))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .min_w(px(width))
+                            .child(header)
+                            .child(body),
+                    ),
             )
+            .children(to_top)
             .into_any_element()
     }
 
@@ -823,7 +866,7 @@ fn column_cell(column: FileColumn) -> Div {
     }
 }
 
-fn menu_row(id: impl Into<gpui_kit::ElementId>) -> gpui_kit::Stateful<Div> {
+pub(super) fn menu_row(id: impl Into<gpui_kit::ElementId>) -> gpui_kit::Stateful<Div> {
     div()
         .id(id)
         .flex()

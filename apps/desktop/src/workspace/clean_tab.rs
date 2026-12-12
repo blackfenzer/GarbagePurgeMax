@@ -1,12 +1,18 @@
 //! The Clean up tab: what can go. Findings on the left, the selected finding's items in the
 //! middle and the queue tray on the right. Only the middle list scrolls.
 
+use std::sync::atomic::Ordering;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::Workspace;
+use super::scan::count;
+use super::ui::{self, Variant, color};
 
 pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
     let locked = workspace.cleanup_blocked();
@@ -28,7 +34,11 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
             side("clean-up-findings", 300.)
                 .pl(px(20.))
                 .pr(px(8.))
-                .child(workspace.review.render_nav(cx)),
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(workspace.review.render_nav(cx))
+                .child(image_check(workspace, cx)),
         )
         .child(
             div()
@@ -49,4 +59,135 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
                 .child(workspace.cleanup.render_tray(locked, cx)),
         )
         .into_any_element()
+}
+
+/// The duplicate and similar-image check as its own card: when it last ran, a button to run
+/// it now, and its progress with Stop while it runs.
+fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+    let saved = workspace.results.saved_scan().cloned();
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(32.))
+                .rounded(px(9.))
+                .bg(color(0xfff6e5))
+                .text_color(color(0xb54708))
+                .child(Icon::new(IconName::Images).small()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w(px(0.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child("Image check"))
+                .child(ui::caption("Duplicates and look-alike photos")),
+        )
+        .child(div().flex_1())
+        .child(ui::info_hint(
+            "image-check-why",
+            "Reads every image and file that may have a copy, so it takes longer than a scan. \
+             It only reads; nothing moves. Change how many images it reads at once in Settings.",
+        ));
+    let card = ui::card()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .p(px(14.))
+        .child(header);
+
+    if let Some(analysis) = &workspace.scan.analysis {
+        let progress = &analysis.progress;
+        let (label, done, total) = if progress.comparing_images.load(Ordering::Relaxed) {
+            (
+                "Comparing images",
+                progress.images_done.load(Ordering::Relaxed) as u64,
+                progress.images_total.load(Ordering::Relaxed) as u64,
+            )
+        } else {
+            (
+                "Checking for copies",
+                progress.candidates_checked.load(Ordering::Relaxed),
+                progress.candidates_total.load(Ordering::Relaxed),
+            )
+        };
+        let fraction = if total == 0 {
+            0.
+        } else {
+            done as f32 / total as f32
+        };
+        let stop = if analysis.cancelling {
+            ui::button("image-check-stop", "Stopping…", Variant::Ghost, false, true)
+        } else {
+            ui::button("image-check-stop", "Stop", Variant::Ghost, true, true)
+                .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_analysis(cx)))
+        };
+        return card
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .text_color(color(ui::MUTED))
+                    .child(format!("{label}…"))
+                    .child(format!("{done} of {total}")),
+            )
+            .child(div().flex().child(ui::rainbow_meter(fraction, 6.)))
+            .child(stop);
+    }
+
+    let status = match &saved {
+        None => "Scan a folder first".to_string(),
+        Some(scan) if scan.similar_images_analyzed => format!(
+            "Last check: {} and {}",
+            count(scan.duplicate_group_count, "copy group"),
+            count(scan.similar_group_count, "look-alike group"),
+        ),
+        Some(_) => "Not checked yet for this scan".to_string(),
+    };
+    let enabled = saved.is_some() && workspace.can_start_scan();
+    let analyzed = saved
+        .as_ref()
+        .is_some_and(|scan| scan.similar_images_analyzed);
+    let run = ui::rainbow_button("image-check-run", "", enabled, false)
+        .child(Icon::new(IconName::Images).small())
+        .child(
+            if saved
+                .as_ref()
+                .is_some_and(|scan| scan.similar_images_analyzed)
+            {
+                "Check again"
+            } else {
+                "Check images"
+            },
+        );
+    let run = if enabled {
+        run.on_click(cx.listener(move |workspace, _, _, cx| {
+            if let Some(scan) = saved.clone() {
+                workspace.start_analysis(scan, cx);
+            }
+        }))
+    } else {
+        run
+    };
+    card.child(ui::caption(status))
+        // The last run's note only adds something when it did not finish.
+        .children(
+            workspace
+                .scan
+                .analysis_note
+                .clone()
+                .filter(|_| !analyzed)
+                .map(ui::caption),
+        )
+        .child(ui::rainbow_ring(
+            ui::CONTROL_RADIUS,
+            run.w_full().justify_center(),
+        ))
 }

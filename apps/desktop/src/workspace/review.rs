@@ -88,6 +88,8 @@ pub(super) struct Review {
     /// An exact-duplicate group whose other copies to queue once its files have loaded:
     /// its checkbox was ticked before the group was open.
     queue_when_loaded: Option<u64>,
+    /// The Clean up tab's own search: only items whose path contains it are listed.
+    search: String,
     /// The candidate rule to select once its kind has loaded, by `CleanupKind::ALL` position
     /// plus one.
     wanted_group: Option<u64>,
@@ -124,6 +126,24 @@ impl Review {
         if !same_scan || self.findings.is_none() {
             self.load_findings(cx);
         }
+    }
+
+    /// Lists only items whose path contains `query`, keeping the selected rule.
+    pub(super) fn set_search(&mut self, query: &str, cx: &mut Context<Workspace>) {
+        let query = query.trim();
+        if self.search == query {
+            return;
+        }
+        self.search = query.to_string();
+        if self.kind == ReviewKind::CleanupCandidates {
+            self.wanted_group = self.selected_group;
+        }
+        self.load_groups(0, cx);
+    }
+
+    /// Whether a search narrows the list, for the empty-list message.
+    pub(super) fn searching(&self) -> bool {
+        !self.search.is_empty()
     }
 
     /// Reloads the current finding and the totals, keeping the selected rule.
@@ -184,6 +204,12 @@ impl Review {
         self.empty_folders.first().map(|folder| folder.path.clone())
     }
 
+    /// How many groups are listed, for the smoke run.
+    #[cfg(feature = "ui-smoke")]
+    pub(super) fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
     /// The first listed group's id, for the smoke run.
     #[cfg(feature = "ui-smoke")]
     pub(super) fn first_group_id(&self) -> Option<u64> {
@@ -231,10 +257,12 @@ impl Review {
         let scanned_at = scan.started_at();
         self.loading = true;
         let kind = self.kind;
+        let search = self.search.clone();
         self.request = Some(cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_spawn(async move {
-                    load_groups(kind, scan_id, offset, scanned_at?).map_err(io::Error::other)
+                    load_groups(kind, scan_id, &search, offset, scanned_at?)
+                        .map_err(io::Error::other)
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
@@ -348,7 +376,7 @@ fn load_findings(
     findings.empty_folders = store.empty_directories(scan_id, u32::MAX, 0)?.len() as u64;
     // ponytail: walks every indexed file again when the candidates list loads; share the
     // pass with `load_groups` if large scans make the tab slow to fill.
-    store.visit_cleanup_candidates(scan_id, scanned_at, |file, candidate| {
+    store.visit_cleanup_candidates(scan_id, scanned_at, "", |file, candidate| {
         if let Some(rule) = CleanupKind::ALL
             .iter()
             .position(|kind| *kind == candidate.kind)
@@ -369,23 +397,25 @@ pub(super) fn date(time: Option<SystemTime>) -> String {
 fn load_groups(
     kind: ReviewKind,
     scan_id: i64,
+    search: &str,
     offset: u64,
     scanned_at: SystemTime,
 ) -> Result<GroupsAndCandidates, Box<dyn std::error::Error + Send + Sync>> {
     let store = storage::open()?;
     Ok(match kind {
         ReviewKind::ExactDuplicates => (
-            store.duplicate_groups(scan_id, PAGE_SIZE + 1, offset)?,
+            store.duplicate_groups_matching(scan_id, search, PAGE_SIZE + 1, offset)?,
             Vec::new(),
             Vec::new(),
         ),
         ReviewKind::SimilarImages => (
-            store.similar_image_groups(scan_id, PAGE_SIZE + 1, offset)?,
+            store.similar_image_groups_matching(scan_id, search, PAGE_SIZE + 1, offset)?,
             Vec::new(),
             Vec::new(),
         ),
         ReviewKind::EmptyFolders => {
-            let folders = store.empty_directories(scan_id, PAGE_SIZE + 1, offset)?;
+            let folders =
+                store.empty_directories_matching(scan_id, search, PAGE_SIZE + 1, offset)?;
             let groups = if folders.is_empty() {
                 Vec::new()
             } else {
@@ -409,7 +439,7 @@ fn load_groups(
                     logical_bytes: 0,
                 })
                 .collect();
-            store.visit_cleanup_candidates(scan_id, scanned_at, |file, candidate| {
+            store.visit_cleanup_candidates(scan_id, scanned_at, search, |file, candidate| {
                 let index = CleanupKind::ALL
                     .iter()
                     .position(|kind| *kind == candidate.kind)

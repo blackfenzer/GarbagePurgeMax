@@ -1,21 +1,18 @@
 # Changelog
 
-## Unreleased — 2026-12-11
+## 0.5.0 — development, 2026-12-12
 
-- **One look, built to the design:** Clinical is now the only theme. Every screen is redrawn with the app's own components to match the approved design: a top bar with file search (⌘K), Space with a capacity header, map, files table and details, Clean up with findings, items and a queue tray, and History as one list with Restore. Explanations moved into ⓘ tooltips. The files table can be limited to the folder open in the map.
-- **Clinical, the new default look:** white, hairline borders, an hourglass logo and the bundled Plus Jakarta Sans font. Three tabs replace the page list: **Space** (disk, Space Map and files), **Clean up** (Review beside the queue) and **History** (scans beside moves and restores). Scan scope, exclusions, analysis workers, theme and Check for updates moved into a **Settings** dialog. Workbench and Amber Deck stay available in Settings.
-- **Files table:** choose columns (Size, Share of scan, Kind, Modified, Created, Location, Finding), click Name, Size or Modified to sort, and page through 1,000 files at a time. The Space Map list shows every entry in a folder instead of the first 300.
-- **Space Map scrolls in both themes.** A folder with many entries pushed the inspector and controls past the window. The page now scrolls when the window is short, the size list keeps its own scroll and never shrinks below a usable height, and Workbench's treemap and inspector column scrolls on its own.
-- **Fixed on Windows:** Move to Trash and queueing from Review refused every item with "Choose an indexed item inside the scan root, not the root itself". Cleanup compared the plain `C:\…` item path with the `\\?\C:\…` form of the scan root; the same mismatch also meant current exclusions and the app-data guard never matched on Windows. All three checks now compare canonical paths.
-- **App icon:** a treemap of the disk with a clinic cross, in the Mac app bundle and embedded in the Windows executable (Explorer, shortcuts, taskbar).
-- **Terms of use on first open**, in both themes: the app stays behind the dialog until you choose I agree (saved) or Decline and quit.
-- **Windows installer:** `Storage-Clinic-<version>-windows-<arch>-setup.exe` installs per user without an administrator prompt, adds a Start menu entry, offers a desktop shortcut and launching the app when setup finishes, and has an uninstaller. The standalone `.exe` is still published.
-- **Deep Space Map treemap.** The map now goes all the way down, WizTree-style: every folder level, to boxes about 3 px wide. Folders show as dark frames of their main type's colour around their contents, and entries too small to draw fold into a grey small-files box. Hover a box to see its path and size; click one to open the deepest folder holding it. While the tree loads, the map shows the folder's top level as before.
-- When duplicate and similar-image analysis finishes with groups, a toast at the bottom of either layout names what it found, with an **Open Review** button. It hides after 12 seconds or when dismissed.
-- **Show in Finder/Explorer, Open, and Quick Look** (macOS) for a file or folder, in the Files inspector, the File details dialog and the Space Map inspector. Previews use the apps you already have. Apps, installers and scripts are never opened, only revealed, and a file marked executable is revealed instead of run.
-- The File details dialog and inspector show a thumbnail for images the scanner can decode, made in the background.
-- **Find by name in the Space Map:** filters the folder's list and lights up matching boxes at every depth of the treemap, fading the rest. The search stays as you open folders. Files' path search still covers the whole scan.
-- The map is painted from one canvas (one quad per box, at most 40,000 boxes and 300 labels), and laid out again only when the folder or the map size changes. It replaces the 12 nested folders of up to 24 sub-boxes.
+- **Clinical, rebuilt to the approved design.** One white, hand-built look (Plus Jakarta Sans, hourglass logo, rainbow accents) replaces Workbench and Amber Deck. Three tabs: **Space** (folder size, Space Map, files and a pinned details panel), **Clean up** (findings, items and the queue) and **History**. Explanations moved into ⓘ tooltips. Settings holds scan scope, exclusions, image workers, analysis and Check for updates.
+- **Search per tab:** the top-bar search belongs to the open tab. Space finds files and lights up the map, Clean up narrows the current finding, History narrows its list. ⌘K / Ctrl K focuses it.
+- **Space:** the header shows the scanned folder's size, with the disk's used and total space in its tooltip. The bar stretches the folder's part like a broken axis and squeezes the rest of the disk, with an axis that shows on hover. Hovering a map box draws a flowing rainbow ring. The files table has columns, sorting, chips, CSV export, Show 1,000 more (without jumping), and a back-to-top button.
+- **Clean up:** tick a duplicate group to keep its oldest copy and queue the rest, pick another with **Keep**, or tick single copies. Similar images can be kept and queued too (largest kept by default). A separate **Image check** card runs the duplicate and look-alike check and shows its progress with Stop. Findings and the queue stay put while the list scrolls; each finding has a one-line how-to.
+- **History:** one card per month, filters for month range, scanned folder and file type, and a back-to-top button.
+- **Items moved to the Trash leave the lists** (and come back when restored) instead of failing with "os error 2" when clicked again.
+- **Details:** coloured icon buttons for Details, Open, Reveal, Quick Look and Move to Trash, with quick tooltips. Quick Look plays video and audio in QuickTime Player, because `qlmanage` crashes on movies.
+- **While scanning:** the hourglass drains and turns over, the content shows a loading screen, and an empty start shows a drop-a-folder card. Analysis ends with a toast that opens Clean up.
+- **Fixed on Windows:** Move to Trash and queueing refused every item; cleanup now compares canonical paths, which also fixes exclusions and the app-data guard there.
+- Also new since 0.4.2: an **app icon**, **terms of use on first open**, a per-user **Windows installer** (`…-setup.exe`, no admin prompt) beside the standalone `.exe`, a deep WizTree-style treemap down to 3 px boxes, image thumbnails in details, and name search in the Space Map.
+- Dev builds optimise the image decoders, so image checks and Cancel stay quick under `cargo run`.
 
 ## 0.4.2 — development, 2026-12-11
 

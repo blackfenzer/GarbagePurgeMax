@@ -264,6 +264,8 @@ impl Review {
             Some("Loading…".to_string())
         } else if let Some(error) = &self.error {
             Some(error.clone())
+        } else if rows.items.is_empty() && self.searching() {
+            Some("Nothing here matches the search".to_string())
         } else if rows.items.is_empty() {
             Some(status::empty_message(self.kind, scan).into())
         } else {
