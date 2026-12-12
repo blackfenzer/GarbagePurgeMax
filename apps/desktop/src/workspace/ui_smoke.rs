@@ -16,6 +16,8 @@ use gpui::{AnyWindowHandle, AppContext as _, VisualTestAppContext, WindowHandle,
 use super::clinical::Tab;
 use super::{Page, Workspace};
 
+mod showcase;
+
 const TABS: [(Tab, &str); 3] = [
     (Tab::Space, "space"),
     (Tab::CleanUp, "clean-up"),
@@ -29,6 +31,9 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         return Err(
             "set STORAGE_CLINIC_DATA_DIR so the smoke run cannot touch real app data".into(),
         );
+    }
+    if let Some(home) = std::env::var_os("STORAGE_CLINIC_SHOWCASE") {
+        return showcase::run(Path::new(&home), &shots.join("showcase"));
     }
     let fixture = tempfile::tempdir()?;
     // Cleanup refuses linked ancestors, and macOS temp folders sit under the /var link.

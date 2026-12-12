@@ -16,7 +16,7 @@ cleanup-engine = { path = "../../crates/cleanup-engine" }
 tempfile = "3"
 # Only with `ui-smoke`: off-screen windows and screenshots, plus fixture images.
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"], optional = true }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["test-support"], optional = true }
 
 [features]
