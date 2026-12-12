@@ -232,6 +232,43 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
         &format!("the suggestion is queued with its note: {:?}", status.data),
     )?;
     capture(&mut cx, window.into(), &shots.join("claude-queue.png"))?;
+    // A copy with exact duplicates is never queued without the copy that stays.
+    let copy = window.update(&mut cx, |workspace, _, _| {
+        workspace
+            .results
+            .saved_scan()
+            .map(|scan| scan.root.join("Movies").join("trip.mov"))
+    })?;
+    let copy = copy.ok_or("an open scan")?;
+    window.update(&mut cx, |workspace, window, cx| {
+        workspace.handle_remote(
+            Command::QueueItems {
+                items: vec![QueueItem {
+                    path: copy.clone(),
+                    keeper: None,
+                }],
+                reason: "Duplicate".into(),
+            },
+            window,
+            cx,
+        )
+    })?;
+    for _ in 0..20 {
+        settle(&mut cx);
+    }
+    let (queued_copy, status) = window.update(&mut cx, |workspace, _, _| {
+        (
+            workspace.cleanup.queued_id(&copy).is_some(),
+            workspace.cleanup.status_text(),
+        )
+    })?;
+    ensure(
+        !queued_copy
+            && status
+                .as_deref()
+                .is_some_and(|status| status.contains("keeper")),
+        &format!("a duplicate without a keeper is refused, status {status:?}"),
+    )?;
     let refused = window.update(&mut cx, |workspace, window, cx| {
         workspace.handle_remote(
             Command::MoveQueuedToTrash {

@@ -687,13 +687,18 @@ fn folder_filter_keeps_files_beneath_the_folder_only() -> Result<(), Box<dyn std
     let directory = tempfile::tempdir()?;
     let mut store = ScanStore::open(&directory.path().join("scans.sqlite3"))?;
     let mut writer = store.begin_scan(directory.path(), 1_000)?;
-    for (name, bytes) in [
-        ("Movies/trip.mov", 40),
-        ("Movies/Old/clip.mov", 30),
-        ("Movies copy/other.mov", 20),
-        ("notes.txt", 10),
+    // Paths are joined, so they use the platform's separator as real scans do.
+    let path = |parts: &[&str]| parts.iter().collect::<PathBuf>();
+    for (parts, bytes) in [
+        (&["Movies", "trip.mov"][..], 40),
+        (&["Movies", "Old", "clip.mov"][..], 30),
+        (&["Movies copy", "other.mov"][..], 20),
+        (&["notes.txt"][..], 10),
     ] {
-        writer.insert_file(&file(name, bytes))?;
+        writer.insert_file(&FileRecord {
+            path: path(parts),
+            ..file("", bytes)
+        })?;
     }
     let scan = writer.finish(&summary(4, false), 0)?;
     let filter = FileFilter {

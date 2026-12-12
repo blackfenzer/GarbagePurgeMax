@@ -7,7 +7,7 @@
 //! line. Nothing listens beyond 127.0.0.1, and a request without the token is refused.
 
 use std::fs;
-use std::io::{self, BufRead as _, BufReader, Write as _};
+use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -20,6 +20,12 @@ pub const DATA_DIR_OVERRIDE: &str = "STORAGE_CLINIC_DATA_DIR";
 const TICKET_FILE: &str = "remote.json";
 /// How long a connection waits for the app to answer one request.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(20);
+/// The longest request line read; anything longer closes the connection.
+const MAX_REQUEST: u64 = 1 << 20;
+/// A connection idle this long is closed.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// How many clients may be connected at once.
+const MAX_CLIENTS: usize = 8;
 
 /// A tab of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,29 +167,50 @@ pub fn serve(data_dir: &Path) -> io::Result<mpsc::Receiver<Incoming>> {
     write_ticket(data_dir, &ticket)?;
     let (send, receive) = mpsc::channel();
     let token = ticket.token;
+    let clients = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::Builder::new()
         .name("clinical-remote".into())
         .spawn(move || {
+            use std::sync::atomic::Ordering;
             for stream in listener.incoming().flatten() {
+                if clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
+                    clients.fetch_sub(1, Ordering::SeqCst);
+                    continue;
+                }
                 let send = send.clone();
                 let token = token.clone();
-                let _ = std::thread::Builder::new()
+                let connected = std::sync::Arc::clone(&clients);
+                let spawned = std::thread::Builder::new()
                     .name("clinical-remote-client".into())
-                    .spawn(move || serve_client(stream, &token, &send));
+                    .spawn(move || {
+                        serve_client(stream, &token, &send);
+                        connected.fetch_sub(1, Ordering::SeqCst);
+                    });
+                if spawned.is_err() {
+                    clients.fetch_sub(1, Ordering::SeqCst);
+                }
             }
         })?;
     Ok(receive)
 }
 
 fn serve_client(stream: TcpStream, token: &str, send: &mpsc::Sender<Incoming>) {
-    let Ok(writer) = stream.try_clone() else {
+    if stream.set_read_timeout(Some(IDLE_TIMEOUT)).is_err() {
+        return;
+    }
+    let Ok(mut writer) = stream.try_clone() else {
         return;
     };
-    let mut writer = writer;
-    for line in BufReader::new(stream).lines() {
-        let Ok(line) = line else {
-            return;
-        };
+    let mut reader = BufReader::new(stream);
+    loop {
+        // Reads at most `MAX_REQUEST` bytes, so an oversized line cannot grow memory
+        // before the token is checked.
+        let mut line = String::new();
+        match (&mut reader).take(MAX_REQUEST).read_line(&mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if !line.ends_with('\n') => return,
+            Ok(_) => {}
+        }
         let reply = match serde_json::from_str::<Request>(&line) {
             Err(error) => Reply::refused(format!("Unreadable request: {error}")),
             Ok(request) if !same_token(&request.token, token) => {

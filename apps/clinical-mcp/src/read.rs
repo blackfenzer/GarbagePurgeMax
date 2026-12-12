@@ -308,7 +308,8 @@ pub fn compare(store: &ScanStore, older: Option<i64>, newer: Option<i64>) -> Ans
             .into_iter()
             .find(|scan| {
                 scan.root == newer.root
-                    && scan.started_unix_ms < newer.started_unix_ms
+                    // Ids grow with each scan, even within one millisecond.
+                    && scan.id < newer.id
                     && !scan.cancelled
             })
             .ok_or_else(|| {

@@ -555,10 +555,18 @@ impl Workspace {
                             QueueMode::Suggested if keeper.is_some() => {
                                 job::prepare(&store, &scan, &source, keeper.as_deref(), &cancel)
                             }
-                            QueueMode::Suggested => {
-                                job::prepare(&store, &scan, &source, None, &cancel)
-                                    .or_else(|_| chosen())
-                            }
+                            // A copy in a duplicate group always needs its kept copy, so
+                            // the picked-item route never queues every copy of a file.
+                            QueueMode::Suggested => match store
+                                .cleanup_duplicate(scan.id, &source)
+                                .map_err(std::io::Error::other)?
+                            {
+                                Some(_) => Err(std::io::Error::other(
+                                    "This file has exact copies; name the copy that stays as keeper",
+                                )),
+                                None => job::prepare(&store, &scan, &source, None, &cancel)
+                                    .or_else(|_| chosen()),
+                            },
                         };
                         let queued = prepared.and_then(|entry| {
                             cleanup_engine::cancelled(&cancel)?;
