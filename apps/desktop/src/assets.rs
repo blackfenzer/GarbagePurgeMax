@@ -27,13 +27,25 @@ icon_assets!(
     ]
 );
 
-/// Plus Jakarta Sans (SIL OFL 1.1, `assets/fonts/OFL-PlusJakartaSans.txt`), the Clinical
-/// theme's `font.family`. Static weights, because GPUI picks a face per weight.
-const FONTS: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf"),
-    include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf"),
-    include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf"),
+/// Monaspace (SIL OFL 1.1, `assets/fonts/OFL-Monaspace.txt`): Argon is the theme's
+/// `font.family`, Radon sets headings and big figures, Krypton the Space Map and Neon
+/// file paths. Static weights, because
+/// GPUI picks a face per weight.
+const FONTS: [&[u8]; 14] = [
+    include_bytes!("../assets/fonts/MonaspaceArgon-Regular.otf"),
+    include_bytes!("../assets/fonts/MonaspaceArgon-Medium.otf"),
+    include_bytes!("../assets/fonts/MonaspaceArgon-SemiBold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceArgon-Bold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceRadon-Regular.otf"),
+    include_bytes!("../assets/fonts/MonaspaceRadon-Medium.otf"),
+    include_bytes!("../assets/fonts/MonaspaceRadon-SemiBold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceRadon-Bold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceKrypton-Regular.otf"),
+    include_bytes!("../assets/fonts/MonaspaceKrypton-Medium.otf"),
+    include_bytes!("../assets/fonts/MonaspaceKrypton-SemiBold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceKrypton-Bold.otf"),
+    include_bytes!("../assets/fonts/MonaspaceNeon-Regular.otf"),
+    include_bytes!("../assets/fonts/MonaspaceNeon-Medium.otf"),
 ];
 
 /// Registers the bundled fonts; without them the theme falls back to the system font.

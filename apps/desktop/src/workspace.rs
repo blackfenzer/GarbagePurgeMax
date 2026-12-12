@@ -85,7 +85,7 @@ pub(crate) struct Workspace {
 }
 
 /// How long a toast stays up unless dismissed or followed.
-const TOAST_SECONDS: u64 = 12;
+const TOAST_SECONDS: u64 = 6;
 
 struct Toast {
     message: String,
@@ -94,7 +94,7 @@ struct Toast {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Space shows the map beside the file table, so it follows the scan open there.
         if self.tab == clinical::Tab::Space
             && self.space_map.scan_id() != self.results.saved_scan().map(|scan| scan.id)
@@ -115,7 +115,7 @@ impl Render for Workspace {
             .font_family(cx.theme().font_family.clone())
             .text_size(px(14.))
             .text_color(ui::color(ui::INK))
-            .child(clinical::render(self, cx))
+            .child(clinical::render(self, window, cx))
             // At most one dialog: the terms until accepted, Move to Trash, a file's details,
             // or Settings.
             .children(

@@ -10,7 +10,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, Context, Div, ExternalPaths, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, div, ease_in_out, ease_out_quint, px, relative,
+    Styled as _, Window, div, ease_in_out, ease_out_quint, px, relative,
 };
 use scan_engine::DEFAULT_IMAGE_WORKERS;
 
@@ -72,8 +72,10 @@ const BAR_HEIGHT: f32 = 36.;
 /// How long a tab takes to fade in.
 const TAB_FADE: Duration = Duration::from_millis(220);
 
-pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
+pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Workspace>) -> Div {
     let tab = workspace.tab;
+    let viewport = window.viewport_size();
+    let gutter = ui::page_gutter(f32::from(viewport.width));
     let has_scan = workspace.results.is_saved() || workspace.scan.report.is_some();
     let body = if workspace.scan.active.is_some() {
         loading_screen(workspace, cx)
@@ -81,8 +83,8 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         start_screen(workspace, cx)
     } else {
         match tab {
-            Tab::Space => space_tab::render(workspace, cx),
-            Tab::CleanUp => clean_tab::render(workspace, cx),
+            Tab::Space => space_tab::render(workspace, gutter, f32::from(viewport.height), cx),
+            Tab::CleanUp => clean_tab::render(workspace, gutter, cx),
             Tab::History => history_tab::render(workspace, cx),
         }
     };
@@ -201,7 +203,12 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
                 .items_center()
                 .gap(px(10.))
                 .child(logo::logo("bar-logo", 26., scanning || analysing))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Clinical")),
+                .child(
+                    div()
+                        .font_family(ui::HEADING_FONT)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Clinical"),
+                ),
         )
         .child(tabs)
         .child(
@@ -547,7 +554,12 @@ impl Workspace {
                             .flex()
                             .flex_1()
                             .gap(px(6.))
-                            .child(div().font_weight(FontWeight::MEDIUM).child("Clinical"))
+                            .child(
+                                div()
+                                    .font_family(ui::HEADING_FONT)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child("Clinical"),
+                            )
                             .child(
                                 div()
                                     .text_color(color(ui::MUTED))
@@ -592,6 +604,8 @@ impl Workspace {
             .pl_4()
             .pr_2()
             .py_2()
+            .relative()
+            .overflow_hidden()
             .rounded(px(ui::CARD_RADIUS))
             .border_1()
             .border_color(color(ui::BORDER))
@@ -599,6 +613,21 @@ impl Workspace {
             .text_sm()
             .shadow_lg()
             .child(toast.message.clone())
+            // A thin bar runs down while the toast waits to hide itself.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .h(px(2.))
+                    .w_full()
+                    .child(ui::rainbow_fill(1.))
+                    .with_animation(
+                        "toast-time",
+                        Animation::new(Duration::from_secs(super::TOAST_SECONDS)),
+                        |bar, progress| bar.w(relative(1. - progress)),
+                    ),
+            )
             .children(toast.action.map(|(label, page)| {
                 ui::button("toast-action", label, Variant::Primary, true, true).on_click(
                     cx.listener(move |workspace, _, _, cx| {

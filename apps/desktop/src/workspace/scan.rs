@@ -258,7 +258,8 @@ impl Workspace {
                     self.results.open_saved(report.saved.clone(), cx);
                 }
                 let groups = report.saved.duplicate_group_count + report.saved.similar_group_count;
-                if !report.cancelled {
+                // On Clean up the findings refresh in place, so no toast covers them.
+                if !report.cancelled && self.tab != super::clinical::Tab::CleanUp {
                     // Review already holds this scan's groups, so the toast only switches tab.
                     if groups > 0 {
                         let message = format!(

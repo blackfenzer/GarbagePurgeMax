@@ -51,6 +51,7 @@ pub(super) fn scanned_file(
                 .child(
                     div()
                         .mt(px(2.))
+                        .font_family(ui::PATH_FONT)
                         .text_size(px(11.))
                         .text_color(color(ui::MUTED))
                         .child(file.path.display().to_string()),

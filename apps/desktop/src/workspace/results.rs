@@ -23,6 +23,7 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
     Window, deferred, div, img, px, uniform_list,
 };
+use gpui_kit::{DispatchPhase, HitboxBehavior, Pixels, ScrollEvent, ScrollHandle, canvas, point};
 
 use super::Workspace;
 use super::scan::{LARGE_FILE_BYTES, ScanReport, format_bytes};
@@ -63,6 +64,8 @@ pub(super) struct Results {
     /// The saved file shown in the details dialog, by position in `saved.files`.
     detail: Option<usize>,
     list: UniformListScrollHandle,
+    /// The Space tab's own scroll, chained with the table's: see `chain_scroll`.
+    pub(super) page: ScrollHandle,
     /// A bounded thumbnail of the picked image, by its path. GPUI never decodes the file.
     thumbnail: Option<(PathBuf, Arc<Image>)>,
     thumbnail_request: Option<Task<()>>,
@@ -120,6 +123,7 @@ impl Results {
             selected: None,
             detail: None,
             list: UniformListScrollHandle::new(),
+            page: ScrollHandle::new(),
             thumbnail: None,
             thumbnail_request: None,
             _subscriptions: vec![search],
@@ -233,7 +237,14 @@ impl Results {
     }
 
     /// The Files card: toolbar, type and age chips, the table and paging.
-    pub(super) fn files_card(&self, scope_name: Option<String>, cx: &Context<Workspace>) -> Div {
+    /// `rows_height` caps the table's rows so the whole table fits the window once the page
+    /// has scrolled to it.
+    pub(super) fn files_card(
+        &self,
+        scope_name: Option<String>,
+        rows_height: f32,
+        cx: &Context<Workspace>,
+    ) -> Div {
         let query = self.input.read(cx).value();
         let title = if query.trim().is_empty() {
             "Files".to_string()
@@ -312,6 +323,7 @@ impl Results {
                             },
                             !self.exporting,
                         )
+                        .map(toolbar_size)
                         .on_click(
                             cx.listener(|workspace, _, _, cx| workspace.results.export_csv(cx)),
                         ),
@@ -323,7 +335,8 @@ impl Results {
         if let Some(saved) = &self.saved {
             card = card.child(self.chips(saved, cx));
         }
-        card.child(self.table(cx)).children(self.pager(cx))
+        card.child(self.table(rows_height, cx))
+            .children(self.pager(cx))
     }
 
     /// Selecting a chip swaps the trailing selected state, so the label reads in place.
@@ -401,6 +414,7 @@ impl Results {
     /// The Columns button and, while open, its popover of checkboxes.
     fn columns_button(&self, cx: &Context<Workspace>) -> Div {
         let button = ui::icon_label_button("file-columns", IconName::Columns3, "Columns", true)
+            .map(toolbar_size)
             .on_click(cx.listener(|workspace, _, _, cx| {
                 workspace.results.columns_open = !workspace.results.columns_open;
                 cx.notify();
@@ -463,7 +477,7 @@ impl Results {
 
     /// The header and virtualized rows. They scroll sideways together when the columns
     /// are wider than the card, and the rows scroll down inside a bounded height.
-    fn table(&self, cx: &Context<Workspace>) -> AnyElement {
+    fn table(&self, rows_height: f32, cx: &Context<Workspace>) -> AnyElement {
         let columns = self.columns.clone();
         let width: f32 = columns.iter().map(|column| column.width()).sum::<f32>() + ACTIONS_WIDTH;
         let sortable = self.saved.is_some();
@@ -520,7 +534,9 @@ impl Results {
             )
             .track_scroll(&self.list)
             .w_full()
-            .h(px(rows.min(VISIBLE_ROWS) as f32 * ROW_HEIGHT))
+            .h(px((rows as f32 * ROW_HEIGHT).min(
+                rows_height.max(VISIBLE_ROWS as f32 * ROW_HEIGHT / 2.),
+            )))
             .into_any_element()
         };
         // Scrolling the rows notifies this view, so the button follows the scroll position.
@@ -555,9 +571,35 @@ impl Results {
                 cx.notify();
             }))
         });
+        // Wheel over the table moves the page until the table reaches the top of the window,
+        // then the rows; back up, the rows return to their top before the page moves.
+        let page = self.page.clone();
+        let list = self.list.0.borrow().base_handle.clone();
+        let chain = canvas(
+            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |_, hitbox, window, _| {
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture || !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    // Sideways scrolling stays with the table's columns.
+                    if delta.y.abs() <= delta.x.abs() {
+                        return;
+                    }
+                    if chain_scroll(&page, &list, delta.y) {
+                        window.refresh();
+                    }
+                    cx.stop_propagation();
+                });
+            },
+        )
+        .absolute()
+        .inset_0();
         div()
             .relative()
             .w_full()
+            .child(chain)
             .child(
                 div()
                     .id("file-table")
@@ -656,6 +698,7 @@ impl Results {
                             .child(
                                 div()
                                     .truncate()
+                                    .font_family(ui::PATH_FONT)
                                     .text_size(px(11.))
                                     .text_color(color(ui::MUTED))
                                     .child(file.folder.clone()),
@@ -864,6 +907,35 @@ fn column_cell(column: FileColumn) -> Div {
     } else {
         cell
     }
+}
+
+/// Moves `dy` (negative scrolls down) through the page and the rows in order: down, the page
+/// first until it can go no further, then the rows; up, the rows first back to their top,
+/// then the page. Returns whether anything moved.
+fn chain_scroll(page: &ScrollHandle, rows: &ScrollHandle, dy: Pixels) -> bool {
+    let move_by = |handle: &ScrollHandle, dy: Pixels| -> Pixels {
+        let offset = handle.offset();
+        let lowest = -handle.max_offset().y;
+        let y = (offset.y + dy).clamp(lowest.min(px(0.)), px(0.));
+        if y != offset.y {
+            handle.set_offset(point(offset.x, y));
+        }
+        y - offset.y
+    };
+    let (first, second) = if dy < px(0.) {
+        (page, rows)
+    } else {
+        (rows, page)
+    };
+    let moved = move_by(first, dy);
+    let moved_too = move_by(second, dy - moved);
+    moved != px(0.) || moved_too != px(0.)
+}
+
+/// A toolbar button at the scope tabs' height and the title's text size, so it sits in
+/// line with them instead of towering over them.
+fn toolbar_size(button: gpui_kit::Stateful<Div>) -> gpui_kit::Stateful<Div> {
+    button.h(px(28.)).py_0().px(px(10.)).gap(px(6.)).text_xs()
 }
 
 pub(super) fn menu_row(id: impl Into<gpui_kit::ElementId>) -> gpui_kit::Stateful<Div> {

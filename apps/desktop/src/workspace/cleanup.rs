@@ -135,7 +135,7 @@ impl Cleanup {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(300.))
+            .w_full()
             .gap(px(12.))
             .p(px(16.))
             .rounded(px(ui::CARD_RADIUS))
@@ -227,6 +227,7 @@ impl Cleanup {
                 .child(ui::caption("Frees").pb(px(4.)))
                 .child(
                     div()
+                        .font_family(ui::HEADING_FONT)
                         .text_size(px(24.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(color(ui::ACCENT_TEXT))

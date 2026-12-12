@@ -26,29 +26,41 @@ const CAPACITY_COLORS: [u32; 7] = [
     0x7c8cff, 0xf472b6, 0xfb923c, 0x34d399, 0x60a5fa, 0xa78bfa, 0xfacc15,
 ];
 /// The pinned details panel's width.
-const DETAILS_WIDTH: f32 = 340.;
+const DETAILS_WIDTH: f32 = 372.;
 /// The details panel's preview for a folder.
 const FOLDER_PREVIEW: u32 = 0xeef0ff;
 
-pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
+/// `gutter` is the page's side margin for the window's width.
+/// `height` is the window's, for sizing the files table.
+pub(super) fn render(
+    workspace: &Workspace,
+    gutter: f32,
+    height: f32,
+    cx: &Context<Workspace>,
+) -> AnyElement {
     let has_scan = workspace.results.is_saved() || workspace.scan.report.is_some();
     let mut left = div()
         .flex()
         .flex_col()
         .gap(px(16.))
         .pt(px(16.))
-        .pl(px(20.))
+        .pl(px(gutter))
         .pr(px(4.))
         .pb(px(24.))
         .children(activity(workspace, cx))
         .children(capacity_header(workspace))
         .children(workspace.scan.error.clone().map(error_text))
-        .child(workspace.space_map.card(cx));
+        .child(
+            div()
+                .font_family(ui::MAP_FONT)
+                .child(workspace.space_map.card(cx)),
+        );
     if has_scan {
         left = left.child(
             workspace
                 .results
-                .files_card(workspace.space_map.folder_name(), cx),
+                // Leaves room for the top bar and the card's title, chips, header and pager.
+                .files_card(workspace.space_map.folder_name(), height - 330., cx),
         );
     }
     // The details panel is pinned beside the scrolling column, so it stays in view at the
@@ -63,18 +75,19 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
                 .min_w(px(0.))
                 .h_full()
                 .overflow_y_scroll()
+                .track_scroll(&workspace.results.page)
                 .child(left),
         )
         .children(has_scan.then(|| {
             div()
                 .id("space-details")
                 .flex_none()
-                .w(px(DETAILS_WIDTH))
+                .w(px(DETAILS_WIDTH + gutter))
                 .h_full()
                 .overflow_y_scroll()
                 .pt(px(16.))
                 .pl(px(12.))
-                .pr(px(20.))
+                .pr(px(gutter))
                 .pb(px(24.))
                 .child(details(workspace, cx))
         }))
@@ -305,6 +318,7 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
                         .gap(px(6.))
                         .child(
                             div()
+                                .font_family(ui::HEADING_FONT)
                                 .text_size(px(28.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(format_bytes(scanned)),
@@ -576,6 +590,7 @@ fn details(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
                 .child(
                     div()
                         .mt(px(2.))
+                        .font_family(ui::PATH_FONT)
                         .text_size(px(11.))
                         .text_color(color(ui::MUTED))
                         .child(details.path.display().to_string()),

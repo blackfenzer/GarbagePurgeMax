@@ -61,15 +61,33 @@ pub(super) fn caption(text: impl Into<SharedString>) -> Div {
 /// A section heading inside a card or dialog.
 pub(super) fn heading(text: impl Into<SharedString>) -> Div {
     div()
+        .font_family(HEADING_FONT)
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(INK))
         .child(text.into())
 }
 
+/// Pages stop widening here; wider windows centre them.
+const MAX_PAGE_WIDTH: f32 = 1440.;
+
+/// A full-width page's side margin for a window `width` wide: about 3.5% of it, at least
+/// 20 px, and enough to centre the page once the window passes `MAX_PAGE_WIDTH`.
+pub(super) fn page_gutter(width: f32) -> f32 {
+    (width * 0.035).max(20.).max((width - MAX_PAGE_WIDTH) / 2.)
+}
+
+/// Headings' typeface; the theme's Monaspace Argon sets everything else.
+pub(super) const HEADING_FONT: &str = "Monaspace Radon";
+/// The Space Map's typeface.
+pub(super) const MAP_FONT: &str = "Monaspace Krypton";
+/// File paths' typeface, so they read as code.
+pub(super) const PATH_FONT: &str = "Monaspace Neon";
+
 /// A page title: 20 px semibold.
 pub(super) fn title(text: impl Into<SharedString>) -> Div {
     div()
+        .font_family(HEADING_FONT)
         .text_xl()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color(INK))
@@ -402,12 +420,12 @@ pub(super) fn chip(
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .px(px(10.))
-        .py(px(4.))
+        .gap(px(5.))
+        .px(px(9.))
+        .py(px(2.))
         .rounded_full()
         .border_1()
-        .text_xs()
+        .text_size(px(11.))
         .cursor_pointer()
         .map(|chip| {
             if on {

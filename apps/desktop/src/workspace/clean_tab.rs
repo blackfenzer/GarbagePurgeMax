@@ -14,7 +14,8 @@ use super::Workspace;
 use super::scan::count;
 use super::ui::{self, Variant, color};
 
-pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
+/// `gutter` is the page's side margin for the window's width.
+pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>) -> AnyElement {
     let locked = workspace.cleanup_blocked();
     // The findings and the queue stay put; only the list between them scrolls.
     let side = |id: &'static str, width: f32| {
@@ -31,8 +32,8 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
         .flex()
         .size_full()
         .child(
-            side("clean-up-findings", 300.)
-                .pl(px(20.))
+            side("clean-up-findings", 290. + gutter)
+                .pl(px(gutter))
                 .pr(px(8.))
                 .flex()
                 .flex_col()
@@ -53,9 +54,9 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
                 .child(workspace.review.render_list(&workspace.cleanup, locked, cx)),
         )
         .child(
-            side("clean-up-queue", 336.)
+            side("clean-up-queue", 316. + gutter)
                 .pl(px(8.))
-                .pr(px(20.))
+                .pr(px(gutter))
                 .child(workspace.cleanup.render_tray(locked, cx)),
         )
         .into_any_element()

@@ -32,8 +32,12 @@ const MAX_TILES: usize = 40_000;
 const MAX_LABELS: usize = 300;
 /// The folder colour showing around a folder's contents.
 const FOLDER_PADDING: f32 = 2.0;
+/// A labelled nested folder's inset, so its label and children clear its frame.
+const LABELLED_PADDING: f32 = 5.0;
 /// Room for a folder's name above its contents, when the folder is big enough to name.
-const HEADER: f32 = 14.0;
+const HEADER: f32 = 19.0;
+/// A nested label's inset from its box's top-left corner.
+const LABEL_INSET: (f32, f32) = (6.0, 3.0);
 const LABEL_SIZE: f32 = 10.0;
 /// Top-level boxes, after the design's tiles: 6 px apart, 10 px padding and corners, and a
 /// name and size above their contents.
@@ -320,7 +324,7 @@ fn lay_out_folder(
                 )
             }
             Some(node) => {
-                let fits = tile_width >= 50.0 && tile_height >= 16.0;
+                let fits = tile_width >= 50.0 && tile_height >= 20.0;
                 (TileKind::File, node.main_type, label(fits))
             }
         };
@@ -330,7 +334,7 @@ fn lay_out_folder(
         let (padding, header) = match (top, label.is_some() && kind != TileKind::File) {
             (true, true) => (TOP_PADDING, TOP_HEADER),
             (true, false) => (TOP_PADDING, TOP_PADDING),
-            (false, true) => (FOLDER_PADDING, HEADER),
+            (false, true) => (LABELLED_PADDING, HEADER),
             (false, false) => (FOLDER_PADDING, FOLDER_PADDING),
         };
         tiles.push(Tile {
@@ -430,7 +434,10 @@ fn paint(
         ));
     }
 
-    let font = window.text_style().font();
+    let font = gpui_kit::Font {
+        family: ui::MAP_FONT.into(),
+        ..window.text_style().font()
+    };
     let bold = gpui_kit::Font {
         weight: FontWeight::SEMIBOLD,
         ..font.clone()
@@ -497,7 +504,7 @@ fn paint(
                 );
             }
         } else {
-            let origin = clip.origin + point(px(3.0), px(0.0));
+            let origin = clip.origin + point(px(LABEL_INSET.0), px(LABEL_INSET.1));
             draw(
                 text,
                 &font,
