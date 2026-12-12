@@ -6,6 +6,8 @@ Run the release example from the repository root.
 cargo run --locked --release -p scan-engine --example scan_benchmark
 ```
 
+Set `SCAN_THREADS=n` to time the traversal with `n` listing threads; the default is 1.
+
 The example creates a temporary tree with 100,000 files across 1,000 leaf directories. Each leaf contains 25 files of each logical size: 0, 128, 1,024, and 4,096 bytes. It sets each file's length without writing payload data, for 131,200,000 logical bytes across the tree. The directory count is 1,111, including the root. The example removes the tree after both workers exit.
 
 - **Traversal throughput** times five calls to `scan_directory` with an empty exclusion list and a visitor that drops each streamed record. The aggregate is 500,000 files divided by the total scan time. Fixture creation, result printing, and cleanup are outside that interval. The filesystem cache starts in the state left by fixture creation.

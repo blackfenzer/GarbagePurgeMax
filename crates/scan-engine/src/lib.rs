@@ -2,9 +2,9 @@ use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
-
-use walkdir::WalkDir;
+use std::sync::{Condvar, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 mod app_cache;
 mod cleanup_candidates;
@@ -108,15 +108,22 @@ pub fn scan_entries(
     cancelled: &AtomicBool,
     visit: impl FnMut(ScanProgress, Option<ScanEntry>),
 ) -> io::Result<ScanSummary> {
-    scan_entries_with_scope(root, exclusions, ScanScope::Everything, cancelled, visit)
+    scan_entries_with_scope(root, exclusions, ScanScope::Everything, 1, cancelled, visit)
 }
 
+/// Threads that list folders when the caller does not choose. Listing mostly waits on the
+/// disk, so a few threads help SSDs while a hard disk is no worse off.
+pub const DEFAULT_SCAN_THREADS: usize = 4;
+
 /// Like `scan_entries`, but a smart scope leaves regenerable project folders unindexed
-/// and reports each one as `ScanEntry::ScopedOut`.
+/// and reports each one as `ScanEntry::ScopedOut`. `threads` workers (at least one) list
+/// folders in parallel while the visitor runs on the caller's thread. A folder's own entry
+/// always comes before anything inside it; otherwise the order is not fixed.
 pub fn scan_entries_with_scope(
     root: &Path,
     exclusions: &[PathBuf],
     scope: ScanScope,
+    threads: usize,
     cancelled: &AtomicBool,
     mut visit: impl FnMut(ScanProgress, Option<ScanEntry>),
 ) -> io::Result<ScanSummary> {
@@ -137,110 +144,218 @@ pub fn scan_entries_with_scope(
         ));
     }
 
-    let mut entries = WalkDir::new(&root)
-        .follow_links(false)
-        .follow_root_links(false)
-        .into_iter();
-    loop {
-        if cancelled.load(Ordering::Relaxed) {
-            summary.cancelled = true;
-            break;
+    let walk = Walk {
+        root: &root,
+        exclusions,
+        skip_project_internals,
+        cancelled,
+        stop: AtomicBool::new(false),
+        queue: Mutex::new(Queue {
+            waiting: vec![root.clone()],
+            busy: 0,
+        }),
+        ready: Condvar::new(),
+    };
+    // Bounded, so listing cannot run far ahead of a slow visitor and fill memory.
+    let (sender, batches) = mpsc::sync_channel::<Vec<Found>>(64);
+    thread::scope(|scope| {
+        for _ in 0..threads.max(1) {
+            let sender = sender.clone();
+            let walk = &walk;
+            scope.spawn(move || walk.work(&sender));
         }
-
-        let Some(entry) = entries.next() else { break };
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) if error.depth() == 0 => return Err(error.into()),
-            Err(error) => {
-                summary.record_error(error.to_string());
-                visit(summary.progress, None);
-                continue;
-            }
-        };
-        let path = entry.path();
-        let directory = entry.file_type().is_dir();
-        if entry.depth() != 0
-            && path
-                .strip_prefix(&root)
-                .is_ok_and(|relative| exclusions.iter().any(|excluded| excluded == relative))
-        {
-            if directory {
-                entries.skip_current_dir();
-            }
-            summary.progress.skipped += 1;
-            visit(summary.progress, None);
-            continue;
-        }
-
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) => metadata,
-            Err(error) if entry.depth() == 0 => return Err(error),
-            Err(error) => {
-                if directory {
-                    entries.skip_current_dir();
+        drop(sender);
+        let mut outcome = Ok(());
+        'batches: for batch in &batches {
+            for found in batch {
+                if cancelled.load(Ordering::Relaxed) {
+                    break 'batches;
                 }
-                summary.record_error(format!("{}: {error}", path.display()));
-                visit(summary.progress, None);
-                continue;
+                match found {
+                    Found::RootError(error) => {
+                        outcome = Err(error);
+                        break 'batches;
+                    }
+                    Found::Error(message) => {
+                        summary.record_error(message);
+                        visit(summary.progress, None);
+                    }
+                    Found::Skipped => {
+                        summary.progress.skipped += 1;
+                        visit(summary.progress, None);
+                    }
+                    Found::Entry(entry) => {
+                        match &entry {
+                            ScanEntry::File(file) => {
+                                summary.progress.files += 1;
+                                summary.progress.logical_bytes = summary
+                                    .progress
+                                    .logical_bytes
+                                    .saturating_add(file.logical_bytes);
+                            }
+                            ScanEntry::Directory(_) => summary.progress.directories += 1,
+                            ScanEntry::ScopedOut { .. } => summary.progress.skipped += 1,
+                        }
+                        visit(summary.progress, Some(entry));
+                    }
+                }
             }
-        };
+        }
+        // Release workers waiting for work or blocked on a full channel.
+        walk.stop.store(true, Ordering::Relaxed);
+        walk.ready.notify_all();
+        drop(batches);
+        summary.cancelled = cancelled.load(Ordering::Relaxed);
+        outcome
+    })?;
+    Ok(summary)
+}
 
-        if is_link(&metadata) || metadata.is_dir() != directory {
-            if directory {
-                entries.skip_current_dir();
+/// What a worker found, in the order the caller applies it.
+enum Found {
+    Entry(ScanEntry),
+    Skipped,
+    Error(String),
+    /// The chosen folder itself could not be listed.
+    RootError(io::Error),
+}
+
+/// Shared state of one parallel traversal.
+struct Walk<'a> {
+    root: &'a Path,
+    exclusions: &'a [PathBuf],
+    skip_project_internals: bool,
+    cancelled: &'a AtomicBool,
+    /// Set when the caller stops reading, for any reason.
+    stop: AtomicBool,
+    queue: Mutex<Queue>,
+    ready: Condvar,
+}
+
+struct Queue {
+    waiting: Vec<PathBuf>,
+    /// Folders being listed now, whose subfolders are not queued yet.
+    busy: usize,
+}
+
+impl Walk<'_> {
+    fn work(&self, sender: &mpsc::SyncSender<Vec<Found>>) {
+        while let Some(folder) = self.next_folder() {
+            let (batch, subfolders) = self.list(&folder);
+            // Send the folder before queueing its subfolders, so it reaches the caller first.
+            let sent = sender.send(batch).is_ok();
+            let mut queue = self.queue.lock().expect("scan queue lock");
+            queue.waiting.extend(subfolders);
+            queue.busy -= 1;
+            drop(queue);
+            self.ready.notify_all();
+            if !sent {
+                return;
             }
-            summary.progress.skipped += 1;
-            visit(summary.progress, None);
-        } else if directory
-            && skip_project_internals
-            && entry.depth() != 0
-            && let Some(reason) = project_internals(path)
-        {
-            entries.skip_current_dir();
-            summary.progress.skipped += 1;
-            visit(
-                summary.progress,
-                Some(ScanEntry::ScopedOut {
-                    path: path.to_path_buf(),
-                    reason,
-                }),
-            );
-        } else if directory {
-            summary.progress.directories += 1;
-            let empty = fs::read_dir(path)
-                .ok()
-                .and_then(|mut entries| match entries.next() {
-                    None => Some(true),
-                    Some(Ok(_)) => Some(false),
-                    Some(Err(_)) => None,
-                });
-            visit(
-                summary.progress,
-                Some(ScanEntry::Directory(DirectoryRecord {
-                    path: path.to_path_buf(),
-                    empty,
-                })),
-            );
-        } else if metadata.is_file() {
-            let record = FileRecord {
-                path: entry.into_path(),
-                logical_bytes: metadata.len(),
-                created: metadata.created().ok(),
-                modified: metadata.modified().ok(),
-                read_only: metadata.permissions().readonly(),
-            };
-            summary.progress.files += 1;
-            summary.progress.logical_bytes = summary
-                .progress
-                .logical_bytes
-                .saturating_add(record.logical_bytes);
-            visit(summary.progress, Some(ScanEntry::File(record)));
-        } else {
-            summary.progress.skipped += 1;
-            visit(summary.progress, None);
         }
     }
-    Ok(summary)
+
+    /// The next folder to list, or None once every folder is listed or the scan stops.
+    fn next_folder(&self) -> Option<PathBuf> {
+        let mut queue = self.queue.lock().expect("scan queue lock");
+        loop {
+            if self.stop.load(Ordering::Relaxed) || self.cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(folder) = queue.waiting.pop() {
+                queue.busy += 1;
+                return Some(folder);
+            }
+            if queue.busy == 0 {
+                return None;
+            }
+            // A timeout, because cancellation does not wake the condition variable.
+            queue = self
+                .ready
+                .wait_timeout(queue, Duration::from_millis(50))
+                .expect("scan queue lock")
+                .0;
+        }
+    }
+
+    /// Lists one folder: its own entry first, then its files and skipped entries. Returns
+    /// the subfolders to list next.
+    fn list(&self, folder: &Path) -> (Vec<Found>, Vec<PathBuf>) {
+        let entries: Vec<io::Result<fs::DirEntry>> = match fs::read_dir(folder) {
+            Ok(entries) => entries.collect(),
+            Err(error) if folder == self.root => {
+                return (vec![Found::RootError(error)], Vec::new());
+            }
+            Err(error) => {
+                let unreadable = Found::Entry(ScanEntry::Directory(DirectoryRecord {
+                    path: folder.to_path_buf(),
+                    empty: None,
+                }));
+                let error = Found::Error(format!("{}: {error}", folder.display()));
+                return (vec![unreadable, error], Vec::new());
+            }
+        };
+        // Excluded children still count as contents, so a folder holding only them is not empty.
+        let empty = match entries.first() {
+            None => Some(true),
+            Some(Ok(_)) => Some(false),
+            Some(Err(_)) => None,
+        };
+        let mut found = Vec::with_capacity(entries.len() + 1);
+        found.push(Found::Entry(ScanEntry::Directory(DirectoryRecord {
+            path: folder.to_path_buf(),
+            empty,
+        })));
+        let mut subfolders = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    found.push(Found::Error(format!("{}: {error}", folder.display())));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if path
+                .strip_prefix(self.root)
+                .is_ok_and(|relative| self.exclusions.iter().any(|excluded| excluded == relative))
+            {
+                found.push(Found::Skipped);
+                continue;
+            }
+            // Never follows links: on Windows it comes from the listing itself.
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) => {
+                    found.push(Found::Error(format!("{}: {error}", path.display())));
+                    continue;
+                }
+            };
+            if is_link(&metadata) {
+                found.push(Found::Skipped);
+            } else if metadata.is_dir() {
+                match self
+                    .skip_project_internals
+                    .then(|| project_internals(&path))
+                    .flatten()
+                {
+                    Some(reason) => found.push(Found::Entry(ScanEntry::ScopedOut { path, reason })),
+                    None => subfolders.push(path),
+                }
+            } else if metadata.is_file() {
+                found.push(Found::Entry(ScanEntry::File(FileRecord {
+                    logical_bytes: metadata.len(),
+                    created: metadata.created().ok(),
+                    modified: metadata.modified().ok(),
+                    read_only: metadata.permissions().readonly(),
+                    path,
+                })));
+            } else {
+                found.push(Found::Skipped);
+            }
+        }
+        (found, subfolders)
+    }
 }
 
 impl ScanSummary {

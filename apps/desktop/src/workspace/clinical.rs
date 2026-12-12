@@ -12,7 +12,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
     Styled as _, Window, div, ease_in_out, ease_out_quint, px, relative,
 };
-use scan_engine::DEFAULT_IMAGE_WORKERS;
+use scan_engine::{DEFAULT_IMAGE_WORKERS, DEFAULT_SCAN_THREADS};
 
 use super::scan::format_bytes;
 use super::ui::{self, Variant, color};
@@ -66,6 +66,38 @@ const WORKER_CHOICES: [(&str, usize); 4] = [
     ("4", 4),
     ("8", 8),
 ];
+
+const SCAN_THREAD_CHOICES: [(&str, usize); 4] =
+    [("Auto", DEFAULT_SCAN_THREADS), ("1", 1), ("2", 2), ("8", 8)];
+
+/// Thread-count choices, capped to the CPU's threads. "Auto" is `default` and stays lit
+/// for it, so a numbered choice equal to it is not lit twice.
+fn count_choices(
+    id: &'static str,
+    choices: [(&'static str, usize); 4],
+    default: usize,
+    current: usize,
+    set: fn(&mut preferences::Preferences, usize),
+    cx: &Context<Workspace>,
+) -> Div {
+    let max = preferences::max_workers();
+    let default = default.min(max);
+    let mut segments = ui::segments();
+    for (index, (label, count)) in choices.into_iter().enumerate() {
+        let count = count.min(max);
+        let on = if index == 0 {
+            current == default
+        } else {
+            current == count && count != default
+        };
+        segments = segments.child(ui::segment((id, index), label, on).py(px(4.)).on_click(
+            cx.listener(move |workspace, _, _, cx| {
+                workspace.change_preferences(cx, |preferences| set(preferences, count));
+            }),
+        ));
+    }
+    segments
+}
 
 /// The top bar's controls all share this height.
 /// The command that registers Clinical's MCP server with Claude Code.
@@ -425,26 +457,22 @@ impl Workspace {
                 });
             }),
         );
-        let max_workers = preferences::max_workers();
-        let mut workers = ui::segments();
-        for (index, (label, count)) in WORKER_CHOICES.into_iter().enumerate() {
-            let count = count.min(max_workers);
-            let on = if index == 0 {
-                preferences.analysis_workers == DEFAULT_IMAGE_WORKERS.min(max_workers)
-            } else {
-                preferences.analysis_workers == count
-                    && count != DEFAULT_IMAGE_WORKERS.min(max_workers)
-            };
-            workers = workers.child(
-                ui::segment(("workers", index), label, on)
-                    .py(px(4.))
-                    .on_click(cx.listener(move |workspace, _, _, cx| {
-                        workspace.change_preferences(cx, |preferences| {
-                            preferences.analysis_workers = count;
-                        });
-                    })),
-            );
-        }
+        let workers = count_choices(
+            "workers",
+            WORKER_CHOICES,
+            DEFAULT_IMAGE_WORKERS,
+            preferences.analysis_workers,
+            |preferences, count| preferences.analysis_workers = count,
+            cx,
+        );
+        let scan_threads = count_choices(
+            "scan-threads",
+            SCAN_THREAD_CHOICES,
+            DEFAULT_SCAN_THREADS,
+            preferences.scan_threads,
+            |preferences, count| preferences.scan_threads = count,
+            cx,
+        );
         let analysis_button = if self.scan.analysis.is_some() {
             ui::button(
                 "cancel-analysis",
@@ -569,6 +597,22 @@ impl Workspace {
                         exclusions_error
                             .map(|error| div().text_xs().text_color(color(0xb42318)).child(error)),
                     ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(row(
+                        "Scan threads",
+                        Some((
+                            "scan-threads-hint",
+                            "Folders listed at once while scanning. More is faster on SSDs; on a \
+                             hard disk, 1 or 2 avoids seeking back and forth.",
+                        )),
+                    ))
+                    .child(scan_threads),
             )
             .child(ui::divider())
             .child(section("Duplicate analysis"))

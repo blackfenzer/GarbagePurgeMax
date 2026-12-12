@@ -164,8 +164,90 @@ const MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 16_384;
 
 fn image_hash(record: &FileRecord, cancelled: &AtomicBool) -> io::Result<u64> {
+    if is_jpeg(&record.path)
+        && let Some(luma) = read_jpeg_reduced(record, cancelled)?
+    {
+        return Ok(difference_hash(&luma));
+    }
     let image = read_image(record, cancelled)?;
     Ok(difference_hash(&image.to_luma8()))
+}
+
+/// The smallest side a reduced JPEG decode may produce: far more than the 9×8 the hash
+/// keeps, so small photos stay sharp enough to compare.
+const REDUCED_JPEG_SIDE: u16 = 64;
+
+fn is_jpeg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("jpg") || extension.eq_ignore_ascii_case("jpeg")
+        })
+}
+
+/// Decodes a JPEG in grey at down to 1/8 of its size, which skips most of the decode
+/// work: the hash only needs a tiny picture. Returns None, to fall back to a full decode,
+/// for colour formats or JPEG features this decoder does not handle.
+fn read_jpeg_reduced(record: &FileRecord, cancelled: &AtomicBool) -> io::Result<Option<GrayImage>> {
+    let (file, version) = FileVersion::open(&record.path)?;
+    version.check_record(record)?;
+    if version.len > MAX_DECODE_BYTES {
+        return Err(io::Error::other(
+            "image exceeds the 64 MiB encoded-file limit",
+        ));
+    }
+    let input = CancelReader {
+        inner: &file,
+        cancelled,
+    };
+    let mut decoder = jpeg_decoder::Decoder::new(BufReader::new(input));
+    decoder.set_max_decoding_buffer_size(MAX_DECODE_BYTES as usize);
+    let decoded = (|| {
+        decoder.read_info()?;
+        let Some(info) = decoder.info() else {
+            return Ok(None);
+        };
+        if u32::from(info.width) > MAX_DIMENSION
+            || u32::from(info.height) > MAX_DIMENSION
+            || !matches!(
+                info.pixel_format,
+                jpeg_decoder::PixelFormat::L8 | jpeg_decoder::PixelFormat::RGB24
+            )
+        {
+            return Ok(None);
+        }
+        let (width, height) = decoder.scale(REDUCED_JPEG_SIDE, REDUCED_JPEG_SIDE)?;
+        let pixels = decoder.decode()?;
+        let luma: Vec<u8> = match info.pixel_format {
+            jpeg_decoder::PixelFormat::L8 => pixels,
+            // The same Rec. 709 weights `to_luma8` uses for the full decode.
+            _ => pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|[red, green, blue]| {
+                    let weighted =
+                        2126 * u32::from(*red) + 7152 * u32::from(*green) + 722 * u32::from(*blue);
+                    (weighted / 10_000) as u8
+                })
+                .collect(),
+        };
+        Ok(GrayImage::from_raw(
+            u32::from(width),
+            u32::from(height),
+            luma,
+        ))
+    })();
+    let luma = match decoded {
+        Ok(luma) => luma,
+        // Cancellation and read failures keep their kind; anything else falls back.
+        Err(jpeg_decoder::Error::Io(error)) => return Err(error),
+        Err(_) => None,
+    };
+    if luma.is_some() {
+        version.check(&record.path, &file)?;
+    }
+    Ok(luma)
 }
 
 /// A bounded PNG preview, read with the same version checks and decoder limits as analysis.
@@ -254,6 +336,61 @@ mod tests {
             modified: metadata.modified().ok(),
             read_only: false,
         }
+    }
+
+    /// A large sunset-like photo, saved as a JPEG.
+    fn photo_jpeg(path: &Path, width: u32) -> io::Result<()> {
+        let height = width * 2 / 3;
+        let image = RgbImage::from_fn(width, height, |x, y| {
+            let sky = (y * 200 / height) as u8;
+            let sun = if x.abs_diff(width / 3) + y.abs_diff(height / 2) < width / 12 {
+                55
+            } else {
+                0
+            };
+            Rgb([sky.saturating_add(sun), (x * 180 / width) as u8, 220 - sky])
+        });
+        image.save(path).map_err(io::Error::other)
+    }
+
+    #[test]
+    fn reduced_jpeg_decode_hashes_like_the_full_decode() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("IMG_0001.JPG");
+        photo_jpeg(&path, 2400)?;
+        let cancelled = AtomicBool::new(false);
+        let reduced = read_jpeg_reduced(&record(&path), &cancelled)?.expect("an RGB JPEG");
+        assert!(reduced.width() <= 2400 / 8 * 2, "decoded at reduced size");
+        let full = difference_hash(&read_image(&record(&path), &cancelled)?.to_luma8());
+        let distance = (difference_hash(&reduced) ^ full).count_ones();
+        assert!(
+            distance <= 2,
+            "reduced and full hashes differ by {distance} bits"
+        );
+        Ok(())
+    }
+
+    /// `cargo test -p scan-engine --release -- --ignored --nocapture benchmark_reduced_jpeg`
+    #[test]
+    #[ignore = "timing benchmark"]
+    fn benchmark_reduced_jpeg_decode() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("photo.jpg");
+        photo_jpeg(&path, 4032)?;
+        let cancelled = AtomicBool::new(false);
+        let file = record(&path);
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            difference_hash(&read_image(&file, &cancelled)?.to_luma8());
+        }
+        let full = started.elapsed() / 10;
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            read_jpeg_reduced(&file, &cancelled)?;
+        }
+        let reduced = started.elapsed() / 10;
+        eprintln!("12 MP JPEG: full decode {full:?}, reduced decode {reduced:?}");
+        Ok(())
     }
 
     #[test]

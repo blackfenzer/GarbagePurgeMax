@@ -316,14 +316,21 @@ impl Workspace {
         });
 
         let scope = self.preferences.scope();
+        let threads = self.preferences.scan_threads;
         let latest = Arc::new(Mutex::new(ScanActivity::default()));
         let worker_progress = Arc::clone(&latest);
         let (send, receive) = mpsc::sync_channel(1);
         cx.background_spawn(async move {
-            let result =
-                index_and_save(root, storage::database_path(), scope, &cancel, |progress| {
+            let result = index_and_save(
+                root,
+                storage::database_path(),
+                scope,
+                threads,
+                &cancel,
+                |progress| {
                     *worker_progress.lock().expect("scan progress lock") = progress;
-                });
+                },
+            );
             let result = result.map(|mut report| {
                 record_volume_space(&mut report, &cancel);
                 report

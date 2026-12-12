@@ -3,7 +3,7 @@
 use std::fs;
 use std::thread;
 
-use scan_engine::{DEFAULT_IMAGE_WORKERS, ScanScope};
+use scan_engine::{DEFAULT_IMAGE_WORKERS, DEFAULT_SCAN_THREADS, ScanScope};
 
 use super::results::FileColumn;
 use super::storage;
@@ -14,6 +14,8 @@ const FILE_NAME: &str = "preferences";
 pub(super) struct Preferences {
     /// Threads that decode images for the similar-image check.
     pub analysis_workers: usize,
+    /// Threads that list folders while scanning.
+    pub scan_threads: usize,
     /// Skip project dependencies and build output in broad scans.
     pub smart_scope: bool,
     /// Start duplicate and similar-image analysis as soon as indexing is saved.
@@ -30,6 +32,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             analysis_workers: DEFAULT_IMAGE_WORKERS,
+            scan_threads: DEFAULT_SCAN_THREADS.min(max_workers()),
             smart_scope: true,
             auto_analyze: true,
             terms_accepted: 0,
@@ -55,6 +58,11 @@ impl Preferences {
                         preferences.analysis_workers = workers.clamp(1, max_workers());
                     }
                 }
+                ("scan_threads", threads) => {
+                    if let Ok(threads) = threads.parse::<usize>() {
+                        preferences.scan_threads = threads.clamp(1, max_workers());
+                    }
+                }
                 ("smart_scope", flag) => preferences.smart_scope = flag != "0",
                 ("auto_analyze", flag) => preferences.auto_analyze = flag != "0",
                 ("claude_remote", flag) => preferences.claude_remote = flag == "1",
@@ -74,8 +82,9 @@ impl Preferences {
 
     pub(super) fn save(&self) {
         let text = format!(
-            "analysis_workers={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\nfile_columns={}\nclaude_remote={}\n",
+            "analysis_workers={}\nscan_threads={}\nsmart_scope={}\nauto_analyze={}\nterms_accepted={}\nfile_columns={}\nclaude_remote={}\n",
             self.analysis_workers,
+            self.scan_threads,
             u8::from(self.smart_scope),
             u8::from(self.auto_analyze),
             self.terms_accepted,

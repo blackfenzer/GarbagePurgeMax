@@ -266,6 +266,7 @@ fn smart_scope_skips_project_internals_unless_the_project_is_chosen() -> std::io
             root,
             &[],
             ScanScope::Smart,
+            2,
             &AtomicBool::new(false),
             |_, entry| match entry {
                 Some(scan_engine::ScanEntry::File(file)) => files.push(

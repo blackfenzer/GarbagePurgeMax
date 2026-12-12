@@ -45,6 +45,7 @@ pub(in crate::workspace) fn index_and_save(
     root: PathBuf,
     database_path: io::Result<PathBuf>,
     scope: ScanScope,
+    threads: usize,
     cancel: &AtomicBool,
     mut progress_changed: impl FnMut(ScanActivity),
 ) -> io::Result<ScanReport> {
@@ -77,6 +78,7 @@ pub(in crate::workspace) fn index_and_save(
         root,
         &exclusions,
         scope,
+        threads,
         cancel,
         LARGE_FILE_BYTES,
         |progress| {
@@ -270,6 +272,7 @@ pub(in crate::workspace) fn inspect_and_save(
         root,
         database_path,
         ScanScope::Everything,
+        scan_engine::DEFAULT_SCAN_THREADS,
         cancel,
         &mut progress_changed,
     )?;
@@ -301,10 +304,12 @@ pub(in crate::workspace) fn inspect_and_save(
     Ok(report)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn inspect_folder(
     root: PathBuf,
     exclusions: &[PathBuf],
     scope: ScanScope,
+    threads: usize,
     cancel: &AtomicBool,
     large_file_threshold: u64,
     mut progress_changed: impl FnMut(ScanProgress),
@@ -313,22 +318,29 @@ fn inspect_folder(
     let mut largest_files = Vec::new();
     let mut large_file_count = 0;
     let mut last_update = Instant::now();
-    let summary = scan_entries_with_scope(&root, exclusions, scope, cancel, |progress, entry| {
-        if let Some(entry) = &entry {
-            entry_found(entry);
-        }
-        if let Some(ScanEntry::File(file)) = entry {
-            large_file_count += u64::from(file.logical_bytes >= large_file_threshold);
-            largest_files.push(file);
-            if largest_files.len() == PREVIEW_LIMIT * 2 {
-                retain_largest(&mut largest_files);
+    let summary = scan_entries_with_scope(
+        &root,
+        exclusions,
+        scope,
+        threads,
+        cancel,
+        |progress, entry| {
+            if let Some(entry) = &entry {
+                entry_found(entry);
             }
-        }
-        if last_update.elapsed() >= UPDATE_INTERVAL {
-            progress_changed(progress);
-            last_update = Instant::now();
-        }
-    })?;
+            if let Some(ScanEntry::File(file)) = entry {
+                large_file_count += u64::from(file.logical_bytes >= large_file_threshold);
+                largest_files.push(file);
+                if largest_files.len() == PREVIEW_LIMIT * 2 {
+                    retain_largest(&mut largest_files);
+                }
+            }
+            if last_update.elapsed() >= UPDATE_INTERVAL {
+                progress_changed(progress);
+                last_update = Instant::now();
+            }
+        },
+    )?;
     retain_largest(&mut largest_files);
     Ok(ScanReport {
         root,
@@ -412,6 +424,7 @@ mod tests {
             root.clone(),
             Ok(database.clone()),
             ScanScope::Smart,
+            2,
             &cancel,
             |_| {},
         )?;
@@ -555,6 +568,7 @@ mod tests {
             root.path().to_path_buf(),
             &[],
             ScanScope::Everything,
+            3,
             &AtomicBool::new(false),
             threshold,
             |_| {},

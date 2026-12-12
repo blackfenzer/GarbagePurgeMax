@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use scan_engine::{ScanSummary, scan_directory};
+use scan_engine::{ScanScope, ScanSummary, scan_directory, scan_entries_with_scope};
 
 const BRANCHES: u64 = 10;
 const FILES_PER_LEAF: u64 = 100;
@@ -93,9 +93,22 @@ fn run_worker(mode: &str, fixture: &Path) -> io::Result<()> {
 fn traversal(fixture: &Path) -> io::Result<()> {
     let stop = AtomicBool::new(false);
     let mut elapsed = Duration::ZERO;
+    // `SCAN_THREADS=4` compares parallel listing; the default is one thread.
+    let threads = env::var("SCAN_THREADS")
+        .ok()
+        .and_then(|threads| threads.parse().ok())
+        .unwrap_or(1);
+    println!("Listing threads: {threads}");
     for run in 1..=TRAVERSAL_RUNS {
         let start = Instant::now();
-        let summary = scan_directory(fixture, &[], &stop, |_, _| {})?;
+        let summary = scan_entries_with_scope(
+            fixture,
+            &[],
+            ScanScope::Everything,
+            threads,
+            &stop,
+            |_, _| {},
+        )?;
         let duration = start.elapsed();
         verify_traversal(summary)?;
         elapsed += duration;
