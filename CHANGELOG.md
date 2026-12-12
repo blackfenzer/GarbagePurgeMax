@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.2 — development, 2026-12-12
+
+- **New type: GitHub's Monaspace.** Argon for text, Radon for headings, big figures and the wordmark, Krypton for the Space Map, and Neon for file paths. All four are bundled under the SIL OFL, replacing Plus Jakarta Sans.
+- **Roomier pages.** Space and Clean up get side margins that grow with the window and centre past 1,440 px. Their side columns widen with them.
+- **Smoother files table.** The mouse wheel moves the page until the table reaches the top, then scrolls the rows; going back up, the rows return first. Rows fit the window.
+- **Space Map:** nested folders and their labels have more padding.
+- **Files toolbar:** its buttons match the scope tabs, and the chips are a size smaller.
+- **Analysis toast:** it hides after 6 s with a countdown bar, and it no longer appears while you're already on Clean up.
+- **Open, Reveal and Quick Look** show a spinner until the other app has the file, and ignore repeat clicks meanwhile.
+- Storage Clinic is now released under the **MIT License**. The README is rewritten with screenshots.
+
 ## 0.5.1 — development, 2026-12-12
 
 - First published build of the 0.5 line. 0.5.0 was never released: its Windows setup builds failed on an Inno Setup directive (`DisableProgramDirPage` is `DisableDirPage`). The app is the same as 0.5.0 below.

@@ -12,6 +12,7 @@ A fast, native disk-space analyzer for macOS and Windows that never deletes anyt
 <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111?style=flat-square&logo=apple" alt="macOS Apple Silicon">
 <img src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4?style=flat-square" alt="Windows x64 and ARM64">
 <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?style=flat-square&logo=rust" alt="Built with Rust and GPUI">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT licence"></a>
 <a href="https://github.com/blackfenzer/GarbagePurgeMax/actions/workflows/macos.yml"><img src="https://img.shields.io/github/actions/workflow/status/blackfenzer/GarbagePurgeMax/macos.yml?style=flat-square&label=macOS%20CI" alt="macOS CI"></a>
 <a href="https://github.com/blackfenzer/GarbagePurgeMax/actions/workflows/windows.yml"><img src="https://img.shields.io/github/actions/workflow/status/blackfenzer/GarbagePurgeMax/windows.yml?style=flat-square&label=Windows%20CI" alt="Windows CI"></a>
 </p>
@@ -162,4 +163,8 @@ The screenshots above come from a demo home folder made of sparse files. To rege
 
 ## Credits
 
-Built with [GPUI](https://www.gpui.rs/) via GPUI Kit. File-type icons are from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, licence in `apps/desktop/assets/file-icons/`). Interface icons are [Lucide](https://lucide.dev/).
+Built with [GPUI](https://www.gpui.rs/) via GPUI Kit. The type is GitHub's [Monaspace](https://monaspace.githubnext.com/): Argon for text, Radon for headings and big figures, Krypton for the Space Map, and Neon for file paths (SIL OFL 1.1, licence in `apps/desktop/assets/fonts/`). File-type icons are from [Material Icon Theme](https://github.com/material-extensions/vscode-material-icon-theme) (MIT, licence in `apps/desktop/assets/file-icons/`). Interface icons are [Lucide](https://lucide.dev/).
+
+## License
+
+Storage Clinic is released under the [MIT License](LICENSE). Bundled fonts and icons keep their own licences, listed above.

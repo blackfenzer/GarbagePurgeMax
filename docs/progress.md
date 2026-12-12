@@ -1,5 +1,9 @@
 # Development progress
 
+## 2026-12-12 · 0.5.2: MIT licence, Monaspace screenshots
+
+Added an MIT `LICENSE` (bundled fonts and icons keep their own licences), a licence badge, a License section, and Monaspace credits in the README. The README screenshots were recaptured with the showcase run, so they show the Monaspace look. Version bumped to 0.5.2, with a changelog section covering the Monaspace and layout commit `4e8d924`. Checks on macOS 27.2: rustfmt, strict Clippy with and without `ui-smoke`, 124 workspace tests, the UI smoke run and the package tests. Release builds run on the `v0.5.2` tag.
+
 ## 2026-12-12 · Toast timing and launch feedback
 
 The analysis toast hides after 6 s instead of 12, with a thin rainbow bar running down meanwhile, and is not shown when analysis finishes while Clean up is open (its findings refresh in place). Open, Reveal and Quick Look now hand the path over on a background thread and show a spinner on the clicked button until the other app has it: on macOS `open` / `open -R` / `open -a "QuickTime Player"` are waited on (up to 8 s), `qlmanage -p` gets about 1.1 s to show its panel, and Windows/Linux, which give no signal, spin for 1.2–1.5 s. While one hand-off runs the other buttons fade and further clicks are ignored (`open_file::LAUNCHING`), so a slow app cannot be started over and over. Each spin lasts at least 450 ms so a click visibly lands. Checks on macOS 27.2: rustfmt, strict Clippy with and without `ui-smoke`, workspace tests and the UI smoke run. Not checked by hand: the spinner timing against real cold app starts.
