@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 — development, 2026-12-12
+
+- First published build of the 0.5 line. 0.5.0 was never released: its Windows setup builds failed on an Inno Setup directive (`DisableProgramDirPage` is `DisableDirPage`). The app is the same as 0.5.0 below.
+
 ## 0.5.0 — development, 2026-12-12
 
 - **Clinical, rebuilt to the approved design.** One white, hand-built look (Plus Jakarta Sans, hourglass logo, rainbow accents) replaces Workbench and Amber Deck. Three tabs: **Space** (folder size, Space Map, files and a pinned details panel), **Clean up** (findings, items and the queue) and **History**. Explanations moved into ⓘ tooltips. Settings holds scan scope, exclusions, image workers, analysis and Check for updates.
