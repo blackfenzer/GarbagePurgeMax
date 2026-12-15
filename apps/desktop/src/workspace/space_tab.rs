@@ -43,10 +43,10 @@ pub(super) fn render(
         .flex()
         .flex_col()
         .gap(px(16.))
-        .pt(px(16.))
+        .pt(px(ui::SAFE_TOP))
         .pl(px(gutter))
         .pr(px(4.))
-        .pb(px(24.))
+        .pb(px(ui::SAFE_BOTTOM))
         .children(activity(workspace, cx))
         .children(capacity_header(workspace))
         .children(workspace.scan.error.clone().map(error_text))
@@ -59,8 +59,13 @@ pub(super) fn render(
         left = left.child(
             workspace
                 .results
-                // Leaves room for the top bar and the card's title, chips, header and pager.
-                .files_card(workspace.space_map.folder_name(), height - 330., cx),
+                // Leaves room for the floating bars' safe areas and the card's title, chips,
+                // header and pager (196 px).
+                .files_card(
+                    workspace.space_map.folder_name(),
+                    height - ui::SAFE_TOP - ui::SAFE_BOTTOM - 196.,
+                    cx,
+                ),
         );
     }
     // The details panel is pinned beside the scrolling column, so it stays in view at the
@@ -85,10 +90,10 @@ pub(super) fn render(
                 .w(px(DETAILS_WIDTH + gutter))
                 .h_full()
                 .overflow_y_scroll()
-                .pt(px(16.))
+                .pt(px(ui::SAFE_TOP))
                 .pl(px(12.))
                 .pr(px(gutter))
-                .pb(px(24.))
+                .pb(px(ui::SAFE_BOTTOM))
                 .child(details(workspace, cx))
         }))
         .into_any_element()

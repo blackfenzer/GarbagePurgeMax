@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- **A calmer layout, Dia-style.** The top holds only a small centred pill with the logo and tabs. Search, the open folder and Scan moved to a dock at the bottom of the window.
+- **A calmer layout, Dia-style.** The top holds only a small centred pill with the logo and tabs. Search, the open folder and Scan moved to a dock at the bottom of the window. Both float over the page, which scrolls underneath and fades out behind them.
+- **Move to Trash is a calm red**, not the rainbow, since it is the one step that moves files.
+- **Scan is a solid dark pill** in the dock.
+- **A calmer scanning logo.** The hourglass now breathes, fading softly in and out, instead of draining and flipping. It always appears, where the old animation sometimes showed blank frames.
 - **A warm paper background on every page**, and a warmer, calmer Clean up tab. White cards on gentle warm shadows instead of outlines, rounded pill buttons and findings, and the queue as a single warm-black card so the step that moves files stands out.
 
 ## 0.6.1 — development, 2026-12-12

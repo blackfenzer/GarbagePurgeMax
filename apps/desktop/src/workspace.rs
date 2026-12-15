@@ -70,8 +70,6 @@ pub(crate) struct Workspace {
     settings_open: bool,
     /// Whether the "How it works" popover under the ⓘ button is open.
     info_open: bool,
-    /// Whether the pointer is over Scan, whose rainbow ring then flows.
-    scan_hovered: bool,
     /// A short message at the bottom of the window, such as finished analysis.
     toast: Option<Toast>,
     /// Hides `toast` after `TOAST_SECONDS`; replaced by each new toast.
@@ -187,7 +185,6 @@ impl Workspace {
             tab: clinical::Tab::default(),
             settings_open: false,
             info_open: false,
-            scan_hovered: false,
             toast: None,
             toast_timer: None,
             focus: {

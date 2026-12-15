@@ -10,10 +10,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use std::time::Duration;
 
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, hsla, linear_color_stop, linear_gradient,
-    point, px, rgb, rgba,
+    AnyElement, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, div, hsla, linear_color_stop, linear_gradient, point, px, rgb, rgba,
 };
 
 pub(super) const INK: u32 = 0x0a0a0b;
@@ -58,8 +57,28 @@ pub(super) const DARK_SUBTLE: u32 = 0x2c2622;
 /// Separators on a warm-black card.
 pub(super) const DARK_LINE: u32 = 0x3b342f;
 pub(super) const SOFT_RADIUS: f32 = 22.;
-/// Wider than any control, so corners round to a full pill.
+/// Room a page leaves above its content for the floating tab pill.
+pub(super) const SAFE_TOP: f32 = 76.;
+/// Room a page leaves below its content for the floating dock.
+pub(super) const SAFE_BOTTOM: f32 = 92.;
+
+/// The canvas fading to clear, from the window's edge inwards, so content scrolling under a
+/// floating bar softens instead of meeting it at a hard line. `angle` 180 fades downwards
+/// from the top edge; 0 fades upwards from the bottom edge.
+pub(super) fn canvas_fade(angle: f32) -> gpui_kit::Background {
+    let canvas: Hsla = color(CANVAS);
+    linear_gradient(
+        angle,
+        linear_color_stop(canvas, 0.35),
+        linear_color_stop(canvas.opacity(0.), 1.),
+    )
+}
+/// Wider than any control, so corners round to a full pill. Not for `rainbow_ring`: give
+/// that the ring's exact half height, or its fill and white centre round differently.
 pub(super) const PILL: f32 = 999.;
+/// The destructive action's warm red, and its hover.
+pub(super) const DANGER: u32 = 0xd9472f;
+pub(super) const DANGER_HOVER: u32 = 0xbf3a24;
 
 /// A faint warm shadow: a tight contact line and a wide, soft lift.
 pub(super) fn soft_shadow() -> Vec<BoxShadow> {
@@ -154,6 +173,8 @@ pub(super) enum Variant {
     Rainbow,
     /// No border or fill until hovered.
     Quiet,
+    /// Warm red with white text, for the action that moves files to the Trash.
+    Danger,
 }
 
 /// A text button. Chain `.on_click` when `enabled`; a disabled button fades and ignores
@@ -192,6 +213,7 @@ pub(super) fn button(
             Variant::Rainbow => button.bg(color(WHITE)).text_color(color(INK)),
             Variant::Primary => button.bg(color(INK)).text_color(color(WHITE)),
             Variant::Quiet => button.text_color(color(MUTED)),
+            Variant::Danger => button.bg(color(DANGER)).text_color(color(WHITE)),
         })
         .when(!label.is_empty(), |button| button.child(label));
     if !enabled {
@@ -200,6 +222,7 @@ pub(super) fn button(
     base.cursor_pointer().hover(move |button| match variant {
         Variant::Primary => button.bg(rgb(0x27272a)),
         Variant::Quiet => button.text_color(color(INK)).bg(color(SUBTLE)),
+        Variant::Danger => button.bg(color(DANGER_HOVER)),
         _ => button.bg(color(SUBTLE)),
     })
 }
@@ -260,13 +283,21 @@ pub(super) fn rainbow_ring(radius: f32, inner: impl IntoElement) -> Div {
         .p(px(1.5))
         .rounded(px(radius))
         .child(div().absolute().inset_0().child(rainbow_fill(radius)))
-        .child(
-            div()
-                .relative()
-                .rounded(px(radius - 1.5))
-                .bg(color(WHITE))
-                .child(inner),
-        )
+        .child(ring_centre(radius))
+        .child(div().relative().child(inner))
+}
+
+/// The ring's white centre, inset exactly 1.5 px from its edge so the band stays even all
+/// the way round, whatever size the content settles at.
+fn ring_centre(radius: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(1.5))
+        .bottom(px(1.5))
+        .left(px(1.5))
+        .right(px(1.5))
+        .rounded(px(radius - 1.5))
+        .bg(color(WHITE))
 }
 
 /// A rainbow-ringed button for the main action on a screen.
@@ -303,7 +334,7 @@ pub(super) fn rainbow_fill(radius: f32) -> Div {
 /// How long the pointer rests before a tooltip shows; GPUI's default is 500 ms.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(180);
 
-/// How long the rainbow takes to flow once around a hovered ring.
+/// How long the rainbow takes to flow once, as on the Space Map's search matches.
 pub(super) const RAINBOW_FLOW_SECONDS: f32 = 2.4;
 
 /// The rainbow as a loop: `t` wraps every 1.0, blending neighbouring colours, so a moving
@@ -321,58 +352,6 @@ pub(super) fn rainbow_at(t: f32) -> Hsla {
         a: 1.0,
     }
     .into()
-}
-
-/// Like `rainbow_fill`, with the loop's colours shifted by `phase`.
-fn flowing_fill(radius: f32, phase: f32) -> Div {
-    const SEGMENTS: usize = 3;
-    div()
-        .flex()
-        .size_full()
-        .children((0..SEGMENTS).map(move |index| {
-            let start = phase + index as f32 / SEGMENTS as f32;
-            div()
-                .flex_1()
-                .h_full()
-                .when(index == 0, |segment| segment.rounded_l(px(radius)))
-                .when(index == SEGMENTS - 1, |segment| {
-                    segment.rounded_r(px(radius))
-                })
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rainbow_at(start), 0.),
-                    linear_color_stop(rainbow_at(start + 1. / SEGMENTS as f32), 1.),
-                ))
-        }))
-}
-
-/// `rainbow_ring` whose colours flow while `flowing`, as on a hovered main action.
-pub(super) fn rainbow_ring_flowing(
-    id: &'static str,
-    radius: f32,
-    flowing: bool,
-    inner: impl IntoElement,
-) -> Div {
-    if !flowing {
-        return rainbow_ring(radius, inner);
-    }
-    div()
-        .relative()
-        .flex_none()
-        .p(px(1.5))
-        .rounded(px(radius))
-        .child(div().absolute().inset_0().with_animation(
-            id,
-            Animation::new(Duration::from_secs_f32(RAINBOW_FLOW_SECONDS)).repeat(),
-            move |ring, phase| ring.child(flowing_fill(radius, -phase)),
-        ))
-        .child(
-            div()
-                .relative()
-                .rounded(px(radius - 1.5))
-                .bg(color(WHITE))
-                .child(inner),
-        )
 }
 
 /// A thin meter filled to `fraction` with the rainbow, such as a file's share of the scan.

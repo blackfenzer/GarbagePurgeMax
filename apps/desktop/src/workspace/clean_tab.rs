@@ -25,8 +25,8 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
             .w(px(width))
             .h_full()
             .overflow_y_scroll()
-            .pt(px(24.))
-            .pb(px(32.))
+            .pt(px(ui::SAFE_TOP))
+            .pb(px(ui::SAFE_BOTTOM))
     };
     div()
         .flex()
@@ -48,9 +48,9 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
                 .min_w(px(0.))
                 .h_full()
                 .overflow_y_scroll()
-                .pt(px(24.))
+                .pt(px(ui::SAFE_TOP))
                 .px(px(12.))
-                .pb(px(32.))
+                .pb(px(ui::SAFE_BOTTOM))
                 .child(workspace.review.render_list(&workspace.cleanup, locked, cx)),
         )
         .child(
@@ -61,6 +61,9 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
         )
         .into_any_element()
 }
+
+/// The image check's button height; its rainbow ring rounds to match.
+const CHECK_HEIGHT: f32 = 36.;
 
 /// The duplicate and similar-image check as its own card: when it last ran, a button to run
 /// it now, and its progress with Stop while it runs.
@@ -157,7 +160,9 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         .as_ref()
         .is_some_and(|scan| scan.similar_images_analyzed);
     let run = ui::rainbow_button("image-check-run", "", enabled, false)
-        .rounded(px(ui::PILL))
+        .h(px(CHECK_HEIGHT))
+        .py_0()
+        .rounded(px(CHECK_HEIGHT / 2.))
         .child(Icon::new(IconName::Images).small())
         .child(
             if saved
@@ -188,5 +193,8 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
                 .filter(|_| !analyzed)
                 .map(ui::caption),
         )
-        .child(ui::rainbow_ring(ui::PILL, run.w_full().justify_center()))
+        .child(ui::rainbow_ring(
+            CHECK_HEIGHT / 2. + 1.5,
+            run.w_full().justify_center(),
+        ))
 }

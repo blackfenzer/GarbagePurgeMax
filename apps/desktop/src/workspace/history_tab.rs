@@ -255,7 +255,8 @@ pub(super) fn render(workspace: &Workspace, cx: &Context<Workspace>) -> AnyEleme
                 .max_w(px(960.))
                 .mx_auto()
                 .px(px(20.))
-                .py(px(24.))
+                .pt(px(ui::SAFE_TOP))
+                .pb(px(ui::SAFE_BOTTOM))
                 .gap(px(4.))
                 .child(filters)
                 .child(list),

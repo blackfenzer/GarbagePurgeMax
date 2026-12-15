@@ -136,15 +136,16 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
         )
         .into_any_element()
     };
+    // The page fills the window; the tab pill and the dock float over it, and pages keep
+    // `ui::SAFE_TOP` and `ui::SAFE_BOTTOM` clear so nothing rests underneath them.
     div()
-        .flex()
-        .flex_col()
+        .relative()
         .size_full()
         .bg(color(ui::CANVAS))
         .text_color(color(ui::INK))
         .text_size(px(14.))
+        .child(body)
         .child(top)
-        .child(div().flex_1().min_h(px(0.)).child(body))
         .child(dock)
 }
 
@@ -242,22 +243,25 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
             } else {
                 "Cancel scan"
             },
-            Variant::Rainbow,
+            Variant::Ghost,
             !active.cancelling,
             false,
         )
-        .h(px(BAR_HEIGHT - 3.))
+        .h(px(BAR_HEIGHT))
         .py_0()
         .px(px(16.))
-        .rounded(px(ui::PILL))
+        .rounded(px(BAR_HEIGHT / 2.))
         .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_scan(cx)))
     } else {
         let enabled = saved_root.is_some() && workspace.can_start_scan();
-        let button = ui::rainbow_button("scan", "", enabled, false)
-            .h(px(BAR_HEIGHT - 3.))
+        // A solid warm-black pill, like Dia's main button: a thin gradient ring on a pill
+        // this short always looked heavier at its ends.
+        let button = ui::button("scan", "", Variant::Primary, enabled, false)
+            .bg(color(ui::WARM_INK))
+            .h(px(BAR_HEIGHT))
             .py_0()
-            .px(px(16.))
-            .rounded(px(ui::PILL))
+            .px(px(18.))
+            .rounded(px(BAR_HEIGHT / 2.))
             .child(Icon::new(IconName::Glasses).small())
             .child("Scan");
         let button = ui::with_tooltip(button, "Scan the open folder again");
@@ -278,14 +282,19 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
             .rounded(px(ui::PILL))
     };
     let mut bar = div()
-        .relative()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
         .flex()
         .justify_center()
         .px(px(24.))
         .pt(px(14.))
-        .pb(px(6.))
+        .pb(px(14.))
+        .bg(ui::canvas_fade(180.))
         .child(
             div()
+                .occlude()
                 .flex()
                 .items_center()
                 .gap(px(2.))
@@ -328,14 +337,20 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
         );
     // The dock: one white pill, search first, then where you are and the one action.
     let dock = div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
         .flex()
         .flex_col()
         .items_center()
         .px(px(24.))
-        .pt(px(8.))
+        .pt(px(16.))
         .pb(px(18.))
+        .bg(ui::canvas_fade(0.))
         .child(
             div()
+                .occlude()
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -360,33 +375,17 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
                         .bg(color(ui::WARM_LINE)),
                 )
                 .child(folder)
-                .child(
-                    // The ring's colours flow while the pointer is over Scan.
-                    div()
-                        .id("scan-hover")
-                        .on_hover(cx.listener(|workspace, hovered: &bool, _, cx| {
-                            if workspace.scan_hovered != *hovered {
-                                workspace.scan_hovered = *hovered;
-                                cx.notify();
-                            }
-                        }))
-                        .child(ui::rainbow_ring_flowing(
-                            "scan-ring-flow",
-                            ui::PILL,
-                            workspace.scan_hovered,
-                            scan_button,
-                        )),
-                ),
+                .child(scan_button),
         )
         .into_any_element();
     if scanning || analysing {
-        // A thin rainbow under the bar while a scan or analysis runs.
+        // A thin rainbow along the window's top edge while a scan or analysis runs.
         bar = bar.child(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(-1.))
+                .top_0()
                 .h(px(2.))
                 .child(ui::rainbow_fill(0.)),
         );

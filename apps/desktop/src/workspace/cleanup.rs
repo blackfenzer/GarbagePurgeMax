@@ -9,6 +9,7 @@ use std::sync::{
 
 use cleanup_engine::NativeTrash;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AppContext as _, Context, Div, FontWeight, InteractiveElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, div, px,
@@ -322,11 +323,9 @@ impl Cleanup {
                             .flex()
                             .gap(px(8.))
                             .child({
-                                let button = ui::button("confirm-cleanup", "Move", Variant::Primary, can_move, true)
+                                let button = ui::button("confirm-cleanup", "Move", Variant::Danger, can_move, true)
                                     .flex_1()
-                                    .rounded(px(ui::PILL))
-                                    .bg(color(ui::WHITE))
-                                    .text_color(color(ui::WARM_INK));
+                                    .rounded(px(ui::PILL));
                                 if can_move {
                                     button.on_click(cx.listener(|workspace, _, _, cx| workspace.execute_cleanup(cx)))
                                 } else {
@@ -345,15 +344,19 @@ impl Cleanup {
                     ),
             );
         } else {
-            let button = ui::rainbow_button(
+            // Moving files is the one destructive step: a plain warm red, not the rainbow.
+            let button = ui::button(
                 "review-cleanup-confirmation",
-                "Move to Trash…",
+                "",
+                Variant::Danger,
                 can_move,
                 false,
             )
             .w_full()
             .py(px(10.))
-            .rounded(px(ui::PILL));
+            .rounded(px(ui::PILL))
+            .child(Icon::new(IconName::Trash).small())
+            .child("Move to Trash…");
             let button = if can_move {
                 button.on_click(cx.listener(|workspace, _, _, cx| {
                     workspace.cleanup.confirm = true;
@@ -364,7 +367,7 @@ impl Cleanup {
             } else {
                 button
             };
-            tray = tray.child(ui::rainbow_ring(ui::PILL, button).w_full());
+            tray = tray.child(button);
         }
         if let Some(cancel) = &self.cancel {
             let cancel = Arc::clone(cancel);
