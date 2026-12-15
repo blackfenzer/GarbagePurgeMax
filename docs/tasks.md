@@ -1,4 +1,4 @@
-# Storage Clinic development plan
+# Clinical development plan
 
 This plan follows the [Storage Clinic product and engineering spec](https://docs.google.com/document/d/18SDjWNdy-TYGB-RnyspMEBs-md3MumCaWI_fc94-HQc/edit) and reflects the repository as of November 18, 2026. See [architecture](architecture.md) for implementation decisions and [progress](progress.md) for verification evidence.
 

@@ -46,6 +46,7 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(info["CFBundlePackageType"], "APPL")
             self.assertEqual(info["LSMinimumSystemVersion"], "15.0")
             self.assertEqual(info["CFBundleIconFile"], "AppIcon")
+            self.assertEqual(info["CFBundleName"], "Clinical")
             self.assertTrue(zipped.read(prefix + "Resources/AppIcon.icns").startswith(b"icns"))
             self.assertTrue((zipped.getinfo(binary).external_attr >> 16) & stat.S_IXUSR)
             self.assertIn(b"unsigned development", zipped.read("READ-ME.txt"))

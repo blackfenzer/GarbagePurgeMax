@@ -245,7 +245,7 @@ impl ScanStore {
                     rusqlite::Error::SqliteFailure(
                         code,
                         Some(
-                            "another Storage Clinic window is saving a scan. Close it and scan again"
+                            "another Clinical window is saving a scan. Close it and scan again"
                                 .into(),
                         ),
                     )

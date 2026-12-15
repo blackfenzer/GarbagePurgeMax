@@ -193,6 +193,9 @@ impl Install {
 }
 
 /// The `.app` folder holding `executable`, as in `Storage Clinic.app/Contents/MacOS/…`.
+/// The app is now called Clinical, but the download names, the bundle folder and the
+/// checksum list's first line keep Storage Clinic: installed copies' updaters look for
+/// exactly those, so renaming them would break their next update.
 fn app_bundle(executable: &Path) -> Option<PathBuf> {
     executable
         .ancestors()

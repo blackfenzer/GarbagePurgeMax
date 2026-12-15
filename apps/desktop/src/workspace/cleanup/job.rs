@@ -33,9 +33,7 @@ fn check_location(store: &ScanStore, scan: &SavedScan, source: &Path) -> io::Res
     if let Some(data) = store.database_path().and_then(Path::parent)
         && source.starts_with(data.canonicalize()?)
     {
-        return Err(io::Error::other(
-            "Storage Clinic's own data cannot be cleaned",
-        ));
+        return Err(io::Error::other("Clinical's own data cannot be cleaned"));
     }
     Ok(())
 }

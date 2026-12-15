@@ -146,6 +146,7 @@ pub fn data_dir() -> io::Result<PathBuf> {
     if let Some(data) = std::env::var_os(DATA_DIR_OVERRIDE).filter(|data| !data.is_empty()) {
         return Ok(PathBuf::from(data));
     }
+    // The app's former name, kept so existing data stays put; see the desktop app's storage.
     dirs::data_local_dir()
         .map(|dir| dir.join("Storage Clinic"))
         .ok_or_else(|| io::Error::other("could not find the app data directory"))

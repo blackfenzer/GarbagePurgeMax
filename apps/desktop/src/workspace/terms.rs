@@ -14,7 +14,7 @@ pub(super) const TERMS_VERSION: u32 = 1;
 const TERMS: [(&str, &str); 5] = [
     (
         "What it does",
-        "Storage Clinic scans folders you choose on this computer to show what uses space and to \
+        "Clinical scans folders you choose on this computer to show what uses space and to \
          find duplicates, similar images and cleanup candidates. Scanning only reads files.",
     ),
     (
@@ -53,7 +53,7 @@ impl Workspace {
             .child(
                 div()
                     .text_color(color(ui::MUTED))
-                    .child("Please read and accept these terms to use Storage Clinic."),
+                    .child("Please read and accept these terms to use Clinical."),
             )
             .children(TERMS.iter().map(|(heading, text)| {
                 div()

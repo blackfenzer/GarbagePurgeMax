@@ -1,4 +1,4 @@
-# Storage Clinic engineering guidelines
+# Clinical engineering guidelines
 
 Use [the development plan](docs/tasks.md) for milestone scope, [the architecture](docs/architecture.md) for module boundaries, and [the progress notes](docs/progress.md) for verified results. Keep scans read-only and local. v0.3 mutations belong exclusively to the explicitly confirmed cleanup and recovery workflow.
 

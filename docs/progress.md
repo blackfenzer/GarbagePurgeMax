@@ -1,5 +1,20 @@
 # Development progress
 
+## 2026-12-15 · Renamed to Clinical, orb icon
+
+The app is now called Clinical everywhere a person sees it: the terms, error messages, the CSV export name (`clinical-scan-<id>.csv`), the macOS bundle's `CFBundleName` and `CFBundleDisplayName` (Dock and menu bar), the DMG volume, the GitHub release title, and the Windows installer's AppName, publisher, Start menu and desktop shortcuts (old `Storage Clinic.lnk` shortcuts are removed by `[InstallDelete]`), plus the README and doc titles. Kept on purpose:
+- The data folder `Storage Clinic` and `STORAGE_CLINIC_*` variables, so existing scans, history and journals stay put.
+- The download names `Storage-Clinic-<v>-…`, the bundle folder `Storage Clinic.app`, the checksum list's first line `Storage Clinic <v>`, the bundle identifier `com.storageclinic.desktop`, the Windows AppId and install folder. Installed copies' updaters and upgrades look for exactly these; renaming them needs a release whose updater accepts both names first.
+- The crate and binary `storage-clinic`.
+
+The terms are versioned (`TERMS_VERSION` stays 1), so the wording change does not ask anyone to accept again. New app icon: concept C, a blended rainbow orb with a white hourglass on warm paper (`assets/icon/icon.svg`, rendered to `AppIcon.icns` and `icon.ico` as before). `test_package.py` checks `CFBundleName` is Clinical.
+
+Checks on macOS 27.2: rustfmt, the workspace tests, strict Clippy, Windows-target Clippy and the package tests. The UI smoke run passed in a copy of the tree with the committed `ui_smoke/showcase.rs`, because another session's uncommitted edit to that file does not compile yet. Not checked: the renamed Windows installer, and the Dock name on a packaged build.
+
+## 2026-12-15 · Quit shortcuts
+
+⌘Q did nothing on macOS: the app had no Quit action and no app menu. `main.rs` now declares `app::Quit`, binds it to `cmd-q` on macOS and `alt-f4` elsewhere, handles it with `cx.quit()`, and sets a macOS app menu, Clinical → Quit Clinical, which shows the shortcut. On Windows, Alt+F4 already closed the window and quit through `on_window_closed`; the binding makes sure it still quits if the app gets the key first. Checks on macOS 27.2: rustfmt, strict Clippy with `ui-smoke`, and Windows-target Clippy. Not checked by hand: ⌘Q in the running app and Alt+F4 on Windows.
+
 ## 2026-12-15 · Narrow-window fixes after 0.7.0
 
 At half-screen width, Clean up's badge spilled past the tab pill, and the 48 px between columns squeezed the copy rows until Keep was pushed out of the card. Fixes:

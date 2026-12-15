@@ -29,7 +29,7 @@ impl Results {
         let directory = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
-        let name = format!("storage-clinic-scan-{}.csv", scan.id);
+        let name = format!("clinical-scan-{}.csv", scan.id);
         let prompt = cx.prompt_for_new_path(&directory, Some(&name));
         saved.export_status = Some("Choose where to save the CSV…".into());
         cx.notify();
@@ -99,7 +99,7 @@ fn export_scan(store: &ScanStore, scan: &SavedScan, destination: &Path) -> io::R
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "choose an export location outside Storage Clinic’s data directory",
+            "choose an export location outside Clinical’s data directory",
         ));
     }
     let mut partial = tempfile::NamedTempFile::new_in(&directory)?;

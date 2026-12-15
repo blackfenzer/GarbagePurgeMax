@@ -76,8 +76,10 @@ def create_package(executable, version, target, output):
                             contents / "Resources" / "AppIcon.icns")
             info = {
                 "CFBundleIdentifier": "com.storageclinic.desktop",
-                "CFBundleName": "Storage Clinic",
-                "CFBundleDisplayName": "Storage Clinic",
+                # The app is called Clinical. The bundle folder and the download keep the
+                # Storage Clinic names that installed copies' updater looks for.
+                "CFBundleName": "Clinical",
+                "CFBundleDisplayName": "Clinical",
                 "CFBundleExecutable": "storage-clinic",
                 "CFBundleIconFile": "AppIcon",
                 "CFBundlePackageType": "APPL",
@@ -88,12 +90,12 @@ def create_package(executable, version, target, output):
             }
             with (contents / "Info.plist").open("wb") as file:
                 plistlib.dump(info, file)
-            launch = "Extract the ZIP and open Storage Clinic.app on an unlocked Mac."
+            launch = "Extract the ZIP and open Storage Clinic.app (Clinical) on an unlocked Mac."
         else:
             shutil.copyfile(executable, payload / "storage-clinic.exe")
-            launch = "Extract the ZIP and run storage-clinic.exe on Windows 11 x64."
+            launch = "Extract the ZIP and run storage-clinic.exe (Clinical) on Windows 11 x64."
         (payload / "READ-ME.txt").write_text(
-            f"Storage Clinic {version}\n\n{launch}\n\n"
+            f"Clinical {version}\n\n{launch}\n\n"
             "This is an unsigned development package, not a signed release.\n"
             "macOS notarization and Windows code signing have not been performed.\n"
             "Your OS may block downloaded unsigned applications. If blocked, use the\n"

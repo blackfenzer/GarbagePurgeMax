@@ -1,4 +1,4 @@
-# Storage Clinic instructions for Claude Code
+# Clinical instructions for Claude Code
 
 Read [AGENTS.md](AGENTS.md) at the start of each session. It is the shared coding guide for folder ownership, readable Rust, filesystem safety, and verification.
 

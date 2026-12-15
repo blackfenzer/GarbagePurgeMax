@@ -10,6 +10,8 @@ pub(super) fn database_path() -> io::Result<PathBuf> {
     if let Some(data) = std::env::var_os(DATA_DIR_OVERRIDE).filter(|data| !data.is_empty()) {
         return Ok(PathBuf::from(data).join("scans.sqlite3"));
     }
+    // The folder keeps the app's former name, Storage Clinic, so existing scans, history
+    // and cleanup journals stay where they are after the rename to Clinical.
     dirs::data_local_dir()
         .map(|dir| dir.join("Storage Clinic").join("scans.sqlite3"))
         .ok_or_else(|| io::Error::other("could not find the app data directory"))
@@ -38,7 +40,7 @@ pub(super) fn scan_exclusions(root: &Path, database: &Path) -> io::Result<Vec<Pa
     if root.starts_with(&data) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "choose a folder outside Storage Clinic’s data directory",
+            "choose a folder outside Clinical’s data directory",
         ));
     }
     Ok(data

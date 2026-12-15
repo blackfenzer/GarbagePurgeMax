@@ -512,7 +512,7 @@ fn explains_a_scan_blocked_by_another_window() -> Result<(), Box<dyn std::error:
     };
     assert_eq!(
         error.to_string(),
-        "another Storage Clinic window is saving a scan. Close it and scan again"
+        "another Clinical window is saving a scan. Close it and scan again"
     );
     Ok(())
 }

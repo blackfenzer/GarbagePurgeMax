@@ -1,6 +1,6 @@
 # Reviewed cleanup and recovery — v0.3
 
-Scans, analysis and previews remain read-only. Cleanup is a separate, explicitly confirmed workflow. Storage Clinic never permanently deletes files, empties Trash or automatically retries interrupted actions. This is a development implementation, pending native platform acceptance.
+Scans, analysis and previews remain read-only. Cleanup is a separate, explicitly confirmed workflow. Clinical never permanently deletes files, empties Trash or automatically retries interrupted actions. This is a development implementation, pending native platform acceptance.
 
 ## Review and execute
 
