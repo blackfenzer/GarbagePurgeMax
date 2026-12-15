@@ -60,7 +60,7 @@ pub(super) const DARK_LINE: u32 = 0x3b342f;
 pub(super) const SOFT_RADIUS: f32 = 22.;
 /// How far `soft_shadow` reaches past a card's sides. A scroll area clips its content at
 /// its edges, so columns of soft cards keep at least this much padding.
-pub(super) const SHADOW_ROOM: f32 = 24.;
+pub(super) const SHADOW_ROOM: f32 = 16.;
 /// Room a page leaves above its content for the floating tab pill.
 pub(super) const SAFE_TOP: f32 = 76.;
 /// Room a page leaves below its content for the floating dock.
@@ -96,9 +96,9 @@ pub(super) fn soft_shadow() -> Vec<BoxShadow> {
             inset: false,
         },
         BoxShadow {
-            color: warm(0.06),
-            offset: point(px(0.), px(10.)),
-            blur_radius: px(30.),
+            color: warm(0.07),
+            offset: point(px(0.), px(8.)),
+            blur_radius: px(20.),
             spread_radius: px(-6.),
             inset: false,
         },

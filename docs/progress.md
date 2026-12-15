@@ -1,5 +1,14 @@
 # Development progress
 
+## 2026-12-15 · Narrow-window fixes after 0.7.0
+
+At half-screen width, Clean up's badge spilled past the tab pill, and the 48 px between columns squeezed the copy rows until Keep was pushed out of the card. Fixes:
+- The badge shows `compact_count` (999, then 1.2k, 35k, 1.2M; tested by `big_counts_stay_short`), and `tab_width` allows 0.62 em per character plus 4 px, because Monaspace advances a little over 0.6 em.
+- `soft_shadow`'s lift is tighter (8 px down, 20 px blur, -6 px spread), so `SHADOW_ROOM` drops to 16 px and columns sit 32 px apart.
+- A copy row wraps: the path keeps at least 120 px, and the evidence, Claude note, risk chip and Keep move together onto a second, right-aligned line when they do not fit.
+
+Checks on macOS 27.2: rustfmt, strict Clippy with `ui-smoke`, 57 unit tests and the full UI smoke run. The smoke window is 1,280 px, so the half-screen layout was checked in the running app only.
+
 ## 2026-12-15 · 0.7.0: warm Dia-style redesign, motion, new icon
 
 Version bumped to 0.7.0 (workspace crates only in `Cargo.lock`), with the changelog's Unreleased section as 0.7.0. New app icon: `assets/icon/icon.svg` is the brand hourglass (`assets/brand/clinical.svg`, scaled 26×) with a soft lift shadow on a warm paper squircle. `AppIcon.icns` was rendered with `rsvg-convert` (16–1,024 px, 1× and 2×) and `iconutil`, and `icon.ico` with `rsvg-convert` and ImageMagick (16–256 px). The tarot card's back is warm black with the logo. `ui::SHADOW_ROOM` (24 px) is the padding a scrolling column keeps for `soft_shadow`: Clean up's three columns and Space's details column use it, and the side columns widen by 12 px so cards keep their size. This release also carries another session's work at the user's request: the files table's always-visible horizontal scrollbar (`results.rs`, with its smoke check) and the release workflow's fix that writes the checksum list outside `dist/` first, so it no longer lists itself.

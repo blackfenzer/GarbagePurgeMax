@@ -684,35 +684,16 @@ impl Review {
             }
         };
         let copy_check = self.copy_checkbox(index, member, exact, kept, queue, locked, cx);
-        div()
+        // In a narrow window the labels and Keep wrap onto a second line, right-aligned,
+        // instead of pushing Keep out of the card; the path keeps at least 120 px.
+        let labels = div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(10.))
-            .px(px(12.))
-            .py(px(8.))
-            .rounded(px(16.))
-            .bg(color(ui::WARM_SUBTLE))
-            .child(copy_check)
-            .children(thumbnail)
-            .child(ui::with_tooltip(
-                div()
-                    .id(("member-path", index))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .font_family(ui::PATH_FONT)
-                    .text_xs()
-                    .text_color(color(ui::TEXT))
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .child(file.path.display().to_string()),
-                match &member.preview_error {
-                    Some(error) => format!("{}\n{evidence}\n{error}", file.path.display()),
-                    None => format!("{}\n{evidence}", file.path.display()),
-                },
-            ))
-            .when(!exact && !evidence.is_empty(), |row| {
-                row.child(ui::caption(evidence.clone()).flex_none())
+            .gap(px(8.))
+            .ml_auto()
+            .when(!exact && !evidence.is_empty(), |labels| {
+                labels.child(ui::caption(evidence.clone()).flex_none())
             })
             .children(
                 queue
@@ -725,7 +706,37 @@ impl Review {
                 risk.tier,
                 risk.reason,
             ))
-            .child(keep)
+            .child(keep);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.))
+            .gap_y(px(6.))
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(16.))
+            .bg(color(ui::WARM_SUBTLE))
+            .child(copy_check)
+            .children(thumbnail)
+            .child(ui::with_tooltip(
+                div()
+                    .id(("member-path", index))
+                    .flex_1()
+                    .min_w(px(120.))
+                    .font_family(ui::PATH_FONT)
+                    .text_xs()
+                    .text_color(color(ui::TEXT))
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .child(file.path.display().to_string()),
+                match &member.preview_error {
+                    Some(error) => format!("{}\n{evidence}\n{error}", file.path.display()),
+                    None => format!("{}\n{evidence}", file.path.display()),
+                },
+            ))
+            .child(labels)
     }
 
     /// Previous / Next for paged groups and folders, or nothing when one page holds all.

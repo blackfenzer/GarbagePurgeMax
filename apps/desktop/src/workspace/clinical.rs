@@ -157,12 +157,25 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
 const TAB_HEIGHT: f32 = 32.;
 const TAB_GAP: f32 = 4.;
 
-/// A tab's width: 16 px either side of its 14 px Monaspace label (8.4 px a character),
-/// plus the badge's digits (11 px, 6.6 px each, 6 px padding a side) and a 6 px gap.
+/// A tab's width: 16 px either side of its 14 px Monaspace label, plus the badge's
+/// characters (11 px, 6 px padding a side) and a 6 px gap. Monaspace advances a little over
+/// 0.6 em, so this allows 0.62 em and a few px to spare; the pill must never be narrower.
 fn tab_width(label: &str, badge: Option<&str>) -> f32 {
-    let text = label.chars().count() as f32 * 8.4;
-    let badge = badge.map_or(0., |digits| 6. + digits.chars().count() as f32 * 6.6 + 12.);
-    32. + text + badge
+    let text = label.chars().count() as f32 * 14. * 0.62;
+    let badge = badge.map_or(0., |count| {
+        6. + count.chars().count() as f32 * 11. * 0.62 + 12.
+    });
+    36. + text + badge
+}
+
+/// A count short enough for a badge: 999, then 1.2k, 35k, then 1.2M.
+fn compact_count(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..10_000 => format!("{:.1}k", count as f64 / 1e3),
+        10_000..1_000_000 => format!("{}k", (count as f64 / 1e3).round()),
+        _ => format!("{:.1}M", count as f64 / 1e6),
+    }
 }
 
 /// Dia's layout: a small centred pill with the logo and tabs on top (Settings and Info in
@@ -172,7 +185,7 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
     // tab open before; Monaspace is fixed width, so each tab's width is known up front.
     let badge = workspace.results.saved_scan().and_then(|saved| {
         let groups = saved.duplicate_group_count + saved.similar_group_count;
-        (groups > 0).then(|| groups.to_string())
+        (groups > 0).then(|| compact_count(groups))
     });
     let widths = Tab::ALL.map(|tab| {
         tab_width(
@@ -1097,4 +1110,17 @@ fn start_screen(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         .p(px(24.))
         .child(zone)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::compact_count;
+
+    #[test]
+    fn big_counts_stay_short() {
+        assert_eq!(compact_count(42), "42");
+        assert_eq!(compact_count(1_234), "1.2k");
+        assert_eq!(compact_count(34_968), "35k");
+        assert_eq!(compact_count(2_500_000), "2.5M");
+    }
 }

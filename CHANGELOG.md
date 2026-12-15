@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Narrow windows fit better.** Big counts on the Clean up tab shorten (35k), columns sit closer, and a similar image's labels and Keep wrap onto a second line instead of spilling out of the card.
+
 ## 0.7.0 — 2026-12-15
 
 - **A new app icon.** The blended-rainbow hourglass on warm paper, matching the app.
