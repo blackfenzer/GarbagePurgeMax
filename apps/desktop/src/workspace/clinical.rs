@@ -118,7 +118,12 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
         start_screen(workspace, cx)
     } else {
         match tab {
-            Tab::Space => space_tab::render(workspace, gutter, f32::from(viewport.height), cx),
+            Tab::Space => space_tab::render(
+                workspace,
+                gutter,
+                (f32::from(viewport.width), f32::from(viewport.height)),
+                cx,
+            ),
             Tab::CleanUp => clean_tab::render(workspace, gutter, cx),
             Tab::History => history_tab::render(workspace, cx),
         }

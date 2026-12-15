@@ -1,5 +1,9 @@
 # Development progress
 
+## 2026-12-15 · Size bar labels fit narrow windows
+
+The axis under Space's size bar (shown on hover) placed up to seven labels by percentage, so in a half-screen window, where the bar wraps to about 320–460 px, they ran into each other. `space_tab::render` now takes the window width; `axis_width` estimates the bar's width from the scrolling column (the big figure beside it, or full width once it wraps under the 320 px basis), and `fitted_ticks` keeps only the labels that fit left to right with 10 px between them (each label is 6 px a character at 10 px Monaspace). A label that would run past the right end hangs left from its mark. New test: `axis_labels_never_overlap_on_a_narrow_bar`. Checks on macOS 27.2: rustfmt, strict Clippy with `ui-smoke`, the space_tab unit tests and the full UI smoke run. The smoke window is 1,280 px and does not hover, so the narrow case was checked by the unit test only; check it by hand in a half-screen window.
+
 ## 2026-12-15 · Breathing logo
 
 The scanning hourglass no longer plays 96 SVG frames with a gaussian blur, which GPUI rasterised one by one on first show (so frames came up blank or late), and it no longer turns the glass over twice per cycle. While a scan or analysis runs, `logo::logo` now fades the bundled logo from full strength to 45% and back every 1.6 s on a cosine, so the loop has no seam. It is the one image that is already loaded, so it always shows, and the rainbow along the window's top edge carries progress. Same signature and callers (the tab pill and the loading screen). New test: `breathes_from_full_to_faint_and_back_without_a_seam`. Checks on macOS 27.2: rustfmt, strict Clippy with `ui-smoke`, the new unit test and the full UI smoke run. The smoke window does not advance animations, so the breath itself was checked only in the running app.

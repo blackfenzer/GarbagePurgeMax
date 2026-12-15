@@ -35,7 +35,7 @@ const FOLDER_PREVIEW: u32 = 0xeef0ff;
 pub(super) fn render(
     workspace: &Workspace,
     gutter: f32,
-    height: f32,
+    (width, height): (f32, f32),
     cx: &Context<Workspace>,
 ) -> AnyElement {
     let has_scan = workspace.results.is_saved() || workspace.scan.report.is_some();
@@ -48,7 +48,11 @@ pub(super) fn render(
         .pr(px(4.))
         .pb(px(ui::SAFE_BOTTOM))
         .children(activity(workspace, cx))
-        .children(capacity_header(workspace))
+        // The scrolling column's inner width: the window less the details panel and margins.
+        .children(capacity_header(
+            workspace,
+            width - (DETAILS_WIDTH + gutter) - gutter - 4.,
+        ))
         .children(workspace.scan.error.clone().map(error_text))
         .child(
             div()
@@ -168,7 +172,8 @@ fn activity(workspace: &Workspace, cx: &Context<Workspace>) -> Option<Div> {
 
 /// The scan root's name, its volume's used and total space, and a bar of the root's
 /// largest entries. Without the volume's numbers it shows the scan's own size.
-fn capacity_header(workspace: &Workspace) -> Option<Div> {
+/// `column` is the scrolling column's inner width, for fitting the axis labels.
+fn capacity_header(workspace: &Workspace, column: f32) -> Option<Div> {
     let scan = workspace.results.saved_scan()?;
     let map = &workspace.space_map;
     let scanned = scan.progress.logical_bytes;
@@ -261,17 +266,18 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
         .mt(px(4.))
         .opacity(0.)
         .group_hover("capacity-bar", |ticks| ticks.opacity(1.));
-    for tick in scale.ticks() {
+    for (tick, hangs_left) in fitted_ticks(&scale.ticks(), axis_width(column, scanned)) {
         let label = div()
             .text_size(px(10.))
             .text_color(color(ui::MUTED))
             .whitespace_nowrap()
             .child(format_bytes(tick.bytes));
         let mark = div().w(px(1.)).h(px(4.)).bg(color(ui::FAINT));
-        let placed = if tick.position >= 0.98 {
+        // A label near the right end hangs left from its mark, so it stays over the bar.
+        let placed = if hangs_left {
             div()
                 .absolute()
-                .right_0()
+                .right(relative(1. - tick.position))
                 .flex()
                 .flex_col()
                 .items_end()
@@ -351,10 +357,47 @@ fn capacity_header(workspace: &Workspace) -> Option<Div> {
 }
 
 /// A tick under the capacity bar: where it sits (0..1) and the bytes it marks.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 struct Tick {
     position: f32,
     bytes: u64,
+}
+
+/// An axis label's width in px: 10 px Monaspace advances 6 px a character.
+fn label_width(bytes: u64) -> f32 {
+    format_bytes(bytes).chars().count() as f32 * 6.
+}
+/// Space kept between neighbouring axis labels, in px.
+const LABEL_GAP: f32 = 10.;
+/// The axis's flex basis; it wraps under the figure rather than grow narrower.
+const AXIS_BASIS: f32 = 320.;
+
+/// The capacity axis's width in a `column` this wide. It shares the row with the big
+/// figure (28 px digits, then "in this folder" at 14 px) and a 24 px gap, and wraps onto
+/// its own line, at full width, once that leaves it less than its basis.
+fn axis_width(column: f32, scanned: u64) -> f32 {
+    let figure = format_bytes(scanned).chars().count() as f32 * 16.8 + 6. + 14. * 8.4;
+    let beside = column - 24. - figure;
+    if beside >= AXIS_BASIS { beside } else { column }
+}
+
+/// The ticks whose labels fit side by side on an axis `width` px wide, left to right, each
+/// with whether its label hangs left from its mark (near the right end). A tick that would
+/// touch the label before it is left out.
+fn fitted_ticks(ticks: &[Tick], width: f32) -> Vec<(Tick, bool)> {
+    let mut fitted = Vec::new();
+    let mut end = f32::NEG_INFINITY;
+    for &tick in ticks {
+        let label = label_width(tick.bytes);
+        let at = tick.position * width;
+        let hangs_left = at + label > width;
+        let start = if hangs_left { at - label } else { at };
+        if start >= end + LABEL_GAP {
+            fitted.push((tick, hangs_left));
+            end = start + label;
+        }
+    }
+    fitted
 }
 
 /// A broken-axis scale for the capacity bar. The scanned folder gets most of the width,
@@ -682,5 +725,43 @@ mod scale_tests {
         // Without a disk reading the folder fills the bar.
         let alone = Scale::stretched(5 * GIB, 5 * GIB, 5 * GIB);
         assert!((alone.position(5 * GIB) - 1.0).abs() < 1e-4);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tick, fitted_ticks};
+
+    fn ticks(positions: &[f32]) -> Vec<Tick> {
+        positions
+            .iter()
+            .map(|&position| Tick {
+                position,
+                bytes: 1_500_000,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn axis_labels_never_overlap_on_a_narrow_bar() {
+        let all = ticks(&[0., 0.2, 0.4, 0.6, 0.8, 0.87, 1.]);
+        // Wide enough for every label.
+        assert_eq!(fitted_ticks(&all, 1200.).len(), 7);
+        // Half-screen: labels (about 54 px) that would touch are left out.
+        let narrow = fitted_ticks(&all, 320.);
+        assert!(narrow.len() < 7);
+        for pair in narrow.windows(2) {
+            let start = |(tick, hangs): (Tick, bool)| {
+                tick.position * 320.
+                    - if hangs {
+                        super::label_width(tick.bytes)
+                    } else {
+                        0.
+                    }
+            };
+            assert!(start(pair[1]) - start(pair[0]) >= super::label_width(pair[0].0.bytes));
+        }
+        // The right end's label hangs left, inside the bar.
+        assert!(fitted_ticks(&ticks(&[1.]), 320.)[0].1);
     }
 }
