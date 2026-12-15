@@ -564,8 +564,8 @@ impl Results {
                     .rounded_full()
                     .bg(color(ui::WHITE))
                     .border_1()
+                    // No shadow: the table clips it at the edge.
                     .border_color(color(ui::CONTROL_BORDER))
-                    .shadow_md()
                     .text_color(color(ui::INK))
                     .cursor_pointer()
                     .hover(|button| button.bg(color(ui::SURFACE)))

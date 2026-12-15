@@ -99,12 +99,11 @@ pub(super) fn render(
                 .pl(px(ui::SHADOW_ROOM))
                 .pr(px(gutter))
                 .pb(px(ui::SAFE_BOTTOM))
-                // A new pick is dealt in from the right like a tarot card and turned face up.
-                .child(ui::tarot_reveal(
-                    details_key(workspace),
-                    72.,
+                // A new pick glides in on a curve from the bottom right.
+                .child(ui::curve_in(
+                    ("space-details", details_key(workspace)),
+                    56.,
                     details(workspace, cx),
-                    card_back(),
                 ))
         }))
         .into_any_element()
@@ -514,33 +513,6 @@ struct Details {
 
 /// The details panel: the file picked in the table, else the box picked in the treemap,
 /// else the open folder.
-/// The details card's back, shown while it is dealt in: warm black with the logo.
-fn card_back() -> Div {
-    div()
-        .relative()
-        .size_full()
-        .rounded(px(ui::SOFT_RADIUS))
-        .bg(color(ui::WARM_INK))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(76.))
-                        .rounded_full()
-                        .bg(color(ui::WHITE))
-                        .child(gpui_kit::img(crate::assets::CLINICAL_LOGO).size(px(40.))),
-                ),
-        )
-}
-
 /// Which item the details card shows, so a new pick replays its entrance.
 fn details_key(workspace: &Workspace) -> usize {
     use std::hash::{Hash as _, Hasher as _};

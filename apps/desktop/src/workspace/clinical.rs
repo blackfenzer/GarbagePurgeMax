@@ -886,19 +886,26 @@ impl Workspace {
             .text_sm()
             .shadow(ui::soft_shadow())
             .child(toast.message.clone())
-            // A thin bar runs down while the toast waits to hide itself.
+            // A thin bar runs down while the toast waits to hide itself. It spans only the
+            // straight part of the bottom edge: GPUI clips to the card's rectangle, not its
+            // rounded corners, so a full-width bar would poke past the curves.
             .child(
                 div()
                     .absolute()
-                    .left_0()
+                    .left(px(ui::SOFT_RADIUS))
+                    .right(px(ui::SOFT_RADIUS))
                     .bottom_0()
                     .h(px(2.))
-                    .w_full()
-                    .child(ui::rainbow_fill(1.))
-                    .with_animation(
-                        "toast-time",
-                        Animation::new(Duration::from_secs(super::TOAST_SECONDS)),
-                        |bar, progress| bar.w(relative(1. - progress)),
+                    .child(
+                        div()
+                            .h_full()
+                            .w_full()
+                            .child(ui::rainbow_fill(1.))
+                            .with_animation(
+                                "toast-time",
+                                Animation::new(Duration::from_secs(super::TOAST_SECONDS)),
+                                |bar, progress| bar.w(relative(1. - progress)),
+                            ),
                     ),
             )
             .children(toast.action.map(|(label, page)| {

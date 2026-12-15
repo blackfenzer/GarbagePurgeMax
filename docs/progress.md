@@ -1,5 +1,13 @@
 # Development progress
 
+## 2026-12-15 · 0.8.0: Clinical
+
+Version bumped to 0.8.0 (workspace crates only in `Cargo.lock`), with the changelog's Unreleased section as 0.8.0: the rename to Clinical with the orb icon, ⌘Q and Alt+F4 quitting, narrow-window fixes, the curved details-card entrance, the flat back-to-top button and the toast's inset countdown line. Download names stay `Storage-Clinic-<v>-…`, so 0.7.0 copies can update to it.
+
+## 2026-12-15 · Calmer card entrance, flat back-to-top button
+
+The tarot-style flip of Space's details card felt too playful, so it is gone (`tarot`, `tarot_reveal`, `card_back`). The card now glides in on a curve (`ui::curve_in`, 700 ms, cubic ease-out): it sets off 56 px to the right and 56 px down (45°), fading in with a smoothstep over the whole glide so it only turns solid as it lands, and the drop settles faster than the slide (`ui::curve` squares the remaining distance for the drop), so the path bends and the card arrives level from the right. Tested by `card_curves_in_from_the_bottom_right_and_settles_level`. The files table's back-to-top button lost its shadow, which the table clipped at its edge. The toast's countdown line now spans only the straight part of its bottom edge (inset by `SOFT_RADIUS` on both sides), because GPUI clips to the card's rectangle, not its rounded corners, and a full-width line poked past the curves. Checks on macOS 27.2: rustfmt, strict Clippy with `ui-smoke`, the new unit test and the full UI smoke run. The motion was checked in the running app only.
+
 ## 2026-12-15 · Renamed to Clinical, orb icon
 
 The app is now called Clinical everywhere a person sees it: the terms, error messages, the CSV export name (`clinical-scan-<id>.csv`), the macOS bundle's `CFBundleName` and `CFBundleDisplayName` (Dock and menu bar), the DMG volume, the GitHub release title, and the Windows installer's AppName, publisher, Start menu and desktop shortcuts (old `Storage Clinic.lnk` shortcuts are removed by `[InstallDelete]`), plus the README and doc titles. Kept on purpose:

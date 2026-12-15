@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-15
 
+- **Details cards glide in** on a gentle curve from the bottom right instead of flipping, and the back-to-top button in the files table is flat, so its shadow is no longer cut off.
 - **Storage Clinic is now Clinical**, with a new icon: a blended rainbow orb holding a white hourglass. Your scans and history stay where they were, and updates keep working.
 - **⌘Q quits on macOS**, with Quit Clinical in the app menu; Alt+F4 quits on Windows.
 - **Narrow windows fit better.** Big counts on the Clean up tab shorten (35k), columns sit closer, and a similar image's labels and Keep wrap onto a second line instead of spilling out of the card.

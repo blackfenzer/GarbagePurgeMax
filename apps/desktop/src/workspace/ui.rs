@@ -158,73 +158,38 @@ where
         .into_any_element()
 }
 
-/// How long a tarot-style card reveal takes: arrive, turn edge-on, turn face up.
-const REVEAL: Duration = Duration::from_millis(640);
-
-/// Where a tarot-style reveal stands `progress` (0..1) through: how far the card still is
-/// to the right (1 = the full shift, 0 = in place), how much of its width shows (1 = all,
-/// 0 = edge-on), and whether its back is up. It arrives back up, turns edge-on, then turns
-/// face up; the turn follows a quarter circle each way, as a card's width does when turned.
-pub(super) fn tarot(progress: f32) -> (f32, f32, bool) {
-    const ARRIVE: f32 = 0.45;
-    const EDGE_ON: f32 = 0.72;
+/// Where a card arriving on a curve stands `progress` (0..1) through, eased: its offset
+/// right and down as fractions of the full distance, and its opacity. It sets off from the
+/// bottom right at 45° (both offsets equal) and the drop settles first, so the path bends
+/// and the card glides in level from the right.
+pub(super) fn curve(progress: f32) -> (f32, f32, f32) {
     let t = progress.clamp(0., 1.);
-    if t < ARRIVE {
-        let arrived = t / ARRIVE;
-        ((1. - arrived).powi(3), 1., true)
-    } else if t < EDGE_ON {
-        let turned = (t - ARRIVE) / (EDGE_ON - ARRIVE);
-        (0., (turned * std::f32::consts::FRAC_PI_2).cos(), true)
-    } else {
-        let turned = (t - EDGE_ON) / (1. - EDGE_ON);
-        (0., (turned * std::f32::consts::FRAC_PI_2).sin(), false)
-    }
+    // A cubic ease-out keeps the glide moving right to the end; the fade is a smoothstep
+    // over the whole duration, so the card only becomes solid as it lands.
+    let left = (1. - t).powi(3);
+    let opacity = t * t * (3. - 2. * t);
+    (left, left * left, opacity)
 }
 
-/// Deals `front` in like a tarot card each time `key` changes: it slides in from `shift`
-/// px to the right showing `back`, turns edge-on and turns face up. GPUI cannot rotate an
-/// element, so the turn is drawn: two canvas-coloured edges close in from the sides and
-/// open again, and the back covers the front until the card is edge-on. Every layer runs on
-/// its own animation with the same timing, started in the same frame, so they move as one.
-pub(super) fn tarot_reveal(
-    key: usize,
-    shift: f32,
-    front: impl IntoElement,
-    back: impl IntoElement,
-) -> AnyElement {
+/// How long a card takes to glide in along `curve`.
+const CURVE_IN: Duration = Duration::from_millis(700);
+
+/// `element` arrives along `curve` from `distance` px to the bottom right while it fades
+/// in, each time `id` changes.
+pub(super) fn curve_in<E>(id: impl Into<ElementId>, distance: f32, element: E) -> AnyElement
+where
+    E: IntoElement + gpui_kit::Styled + 'static,
+{
     if cfg!(feature = "ui-smoke") {
-        return front.into_any_element();
+        return element.into_any_element();
     }
-    let timing = || Animation::new(REVEAL);
-    let edge = |id: &'static str| {
-        div()
-            .absolute()
-            .top(px(-1.))
-            .bottom(px(-1.))
-            .bg(color(CANVAS))
-            .map(|edge| {
-                if id == "tarot-left" {
-                    edge.left(px(-1.))
-                } else {
-                    edge.right(px(-1.))
-                }
-            })
-            .with_animation((id, key), timing(), |edge, progress| {
-                edge.w(gpui_kit::relative((1. - tarot(progress).1) / 2.))
-            })
-    };
-    div()
-        .relative()
-        .child(front)
-        .child(div().absolute().inset_0().child(back).with_animation(
-            ("tarot-back", key),
-            timing(),
-            |back, progress| back.opacity(if tarot(progress).2 { 1. } else { 0. }),
-        ))
-        .child(edge("tarot-left"))
-        .child(edge("tarot-right"))
-        .with_animation(("tarot-card", key), timing(), move |card, progress| {
-            card.left(px(tarot(progress).0 * shift))
+    element
+        .with_animation(id, Animation::new(CURVE_IN), move |element, progress| {
+            let (right, down, opacity) = curve(progress);
+            element
+                .opacity(opacity)
+                .left(px(right * distance))
+                .top(px(down * distance))
         })
         .into_any_element()
 }
@@ -904,20 +869,16 @@ pub(super) fn claude_chip(id: impl Into<ElementId>, reason: &str) -> Stateful<Di
 
 #[cfg(test)]
 mod tests {
-    use super::tarot;
+    use super::curve;
 
     #[test]
-    fn tarot_card_arrives_back_up_turns_edge_on_then_face_up() {
-        // Starts a full shift away, back up, at full width.
-        assert_eq!(tarot(0.), (1., 1., true));
-        // Arrived, then turning: narrower, back still up.
-        let (away, width, back) = tarot(0.6);
-        assert!(away == 0. && width < 1. && back);
-        // Edge-on at the turn, then the face shows and widens to full.
-        assert!(tarot(0.72).1 < 0.01);
-        let (_, width, back) = tarot(0.85);
-        assert!(width > 0. && width < 1. && !back);
-        let (away, width, back) = tarot(1.);
-        assert!(away == 0. && (width - 1.).abs() < 1e-6 && !back);
+    fn card_curves_in_from_the_bottom_right_and_settles_level() {
+        // Starts at 45°: as far right as down, and transparent.
+        assert_eq!(curve(0.), (1., 1., 0.));
+        // On the way the drop settles first, so the path bends.
+        let (right, down, opacity) = curve(0.3);
+        assert!(down < right && opacity > 0.);
+        // Arrives in place, fully shown.
+        assert_eq!(curve(1.), (0., 0., 1.));
     }
 }
