@@ -164,7 +164,9 @@ impl Cleanup {
             (count > 1).then(|| {
                 let ids: Vec<i64> = self.queue.iter().map(|item| item.id).collect();
                 let button = ui::with_tooltip(
-                    ui::button("clear-queue", "Clear all", Variant::Ghost, !self.busy, true),
+                    ui::button("clear-queue", "Clear all", Variant::Quiet, !self.busy, true)
+                        .rounded(px(ui::PILL))
+                        .text_color(color(ui::ON_DARK_MUTED)),
                     "Remove every item from the queue. Nothing is moved.",
                 );
                 if self.busy {
@@ -175,16 +177,17 @@ impl Cleanup {
                     }))
                 }
             });
-        let mut tray = div()
+        // The queue is the one dark card: it is where files actually move.
+        let caption = |text: String| ui::caption(text).text_color(color(ui::ON_DARK_MUTED));
+        let mut tray = ui::soft_card()
+            .bg(color(ui::WARM_INK))
+            .text_color(color(ui::WHITE))
             .flex()
             .flex_col()
             .flex_none()
             .w_full()
-            .gap(px(12.))
-            .p(px(16.))
-            .rounded(px(ui::CARD_RADIUS))
-            .border_1()
-            .border_color(color(ui::BORDER))
+            .gap(px(14.))
+            .p(px(20.))
             .child(
                 div()
                     .flex()
@@ -197,18 +200,18 @@ impl Cleanup {
                             .items_center()
                             .gap(px(8.))
                             .children(clear)
-                            .child(ui::caption(count.to_string())),
+                            .child(caption(count.to_string())),
                     ),
             );
         if self.queue.is_empty() {
             tray = tray.child(
                 div()
                     .px(px(8.))
-                    .py(px(24.))
-                    .rounded(px(ui::CONTROL_RADIUS))
-                    .bg(color(ui::SUBTLE))
+                    .py(px(28.))
+                    .rounded(px(16.))
+                    .bg(color(ui::DARK_SUBTLE))
                     .text_size(px(13.))
-                    .text_color(color(ui::MUTED))
+                    .text_color(color(ui::ON_DARK_MUTED))
                     .text_center()
                     .child("Tick items to queue them"),
             );
@@ -231,7 +234,8 @@ impl Cleanup {
                             .into_owned();
                         let remove = ui::with_tooltip(
                             ui::row_icon_button(("remove-queued", id as u64), IconName::Close)
-                                .size(px(24.)),
+                                .size(px(24.))
+                                .text_color(color(ui::ON_DARK_MUTED)),
                             "Remove from queue",
                         );
                         let remove = if self.busy {
@@ -263,7 +267,7 @@ impl Cleanup {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_color(color(ui::MUTED))
+                                    .text_color(color(ui::ON_DARK_MUTED))
                                     .child(format_bytes(item.entry.proof.logical_bytes)),
                             )
                             .child(remove)
@@ -275,16 +279,16 @@ impl Cleanup {
                 .flex()
                 .items_end()
                 .justify_between()
-                .pt(px(12.))
+                .pt(px(14.))
                 .border_t_1()
-                .border_color(color(ui::BORDER))
-                .child(ui::caption("Frees").pb(px(4.)))
+                .border_color(color(ui::DARK_LINE))
+                .child(caption("Frees".into()).pb(px(4.)))
                 .child(
                     div()
                         .font_family(ui::HEADING_FONT)
-                        .text_size(px(24.))
+                        .text_size(px(26.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(ui::ACCENT_TEXT))
+                        .text_color(color(ui::WHITE))
                         .child(format_bytes(bytes)),
                 ),
         );
@@ -295,9 +299,9 @@ impl Cleanup {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .p(px(12.))
-                    .rounded(px(ui::CONTROL_RADIUS))
-                    .bg(color(ui::SUBTLE))
+                    .p(px(14.))
+                    .rounded(px(18.))
+                    .bg(color(ui::DARK_SUBTLE))
                     .text_size(px(13.))
                     .child(
                         div()
@@ -318,7 +322,11 @@ impl Cleanup {
                             .flex()
                             .gap(px(8.))
                             .child({
-                                let button = ui::button("confirm-cleanup", "Move", Variant::Primary, can_move, true).flex_1();
+                                let button = ui::button("confirm-cleanup", "Move", Variant::Primary, can_move, true)
+                                    .flex_1()
+                                    .rounded(px(ui::PILL))
+                                    .bg(color(ui::WHITE))
+                                    .text_color(color(ui::WARM_INK));
                                 if can_move {
                                     button.on_click(cx.listener(|workspace, _, _, cx| workspace.execute_cleanup(cx)))
                                 } else {
@@ -328,6 +336,7 @@ impl Cleanup {
                             .child(
                                 ui::button("cancel-confirm-cleanup", "Cancel", Variant::Ghost, true, true)
                                     .flex_1()
+                                    .rounded(px(ui::PILL))
                                     .on_click(cx.listener(|workspace, _, _, cx| {
                                         workspace.cleanup.confirm = false;
                                         cx.notify();
@@ -343,7 +352,8 @@ impl Cleanup {
                 false,
             )
             .w_full()
-            .py(px(10.));
+            .py(px(10.))
+            .rounded(px(ui::PILL));
             let button = if can_move {
                 button.on_click(cx.listener(|workspace, _, _, cx| {
                     workspace.cleanup.confirm = true;
@@ -354,7 +364,7 @@ impl Cleanup {
             } else {
                 button
             };
-            tray = tray.child(ui::rainbow_ring(ui::CONTROL_RADIUS, button).w_full());
+            tray = tray.child(ui::rainbow_ring(ui::PILL, button).w_full());
         }
         if let Some(cancel) = &self.cancel {
             let cancel = Arc::clone(cancel);
@@ -363,7 +373,7 @@ impl Cleanup {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(ui::caption("Working…").flex_1())
+                    .child(caption("Working…".into()).flex_1())
                     .child(
                         ui::button("cancel-cleanup", "Stop", Variant::Quiet, true, true).on_click(
                             cx.listener(move |workspace, _, _, cx| {
@@ -377,8 +387,8 @@ impl Cleanup {
                     ),
             );
         }
-        tray.children(self.status.clone().map(ui::caption))
-            .child(ui::caption("Restore anytime from History").text_center())
+        tray.children(self.status.clone().map(caption))
+            .child(caption("Restore anytime from History".into()).text_center())
     }
 
     /// The right side of a History row for a moved item: its outcome, or Restore.

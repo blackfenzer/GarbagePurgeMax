@@ -25,19 +25,19 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
             .w(px(width))
             .h_full()
             .overflow_y_scroll()
-            .pt(px(16.))
-            .pb(px(24.))
+            .pt(px(24.))
+            .pb(px(32.))
     };
     div()
         .flex()
         .size_full()
         .child(
-            side("clean-up-findings", 290. + gutter)
+            side("clean-up-findings", 280. + gutter)
                 .pl(px(gutter))
-                .pr(px(8.))
+                .pr(px(12.))
                 .flex()
                 .flex_col()
-                .gap(px(12.))
+                .gap(px(20.))
                 .child(workspace.review.render_nav(cx))
                 .child(image_check(workspace, cx)),
         )
@@ -48,14 +48,14 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
                 .min_w(px(0.))
                 .h_full()
                 .overflow_y_scroll()
-                .pt(px(16.))
-                .px(px(8.))
-                .pb(px(24.))
+                .pt(px(24.))
+                .px(px(12.))
+                .pb(px(32.))
                 .child(workspace.review.render_list(&workspace.cleanup, locked, cx)),
         )
         .child(
             side("clean-up-queue", 316. + gutter)
-                .pl(px(8.))
+                .pl(px(12.))
                 .pr(px(gutter))
                 .child(workspace.cleanup.render_tray(locked, cx)),
         )
@@ -76,31 +76,30 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(32.))
-                .rounded(px(9.))
-                .bg(color(0xfff6e5))
-                .text_color(color(0xb54708))
+                .size(px(34.))
+                .rounded_full()
+                .bg(color(0xfdf1e3))
+                .text_color(color(0xc2620e))
                 .child(Icon::new(IconName::Images).small()),
         )
         .child(
             div()
-                .flex()
-                .flex_col()
+                .flex_1()
                 .min_w(px(0.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Image check"))
-                .child(ui::caption("Duplicates and look-alike photos")),
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Image check"),
         )
-        .child(div().flex_1())
         .child(ui::info_hint(
             "image-check-why",
-            "Reads every image and file that may have a copy, so it takes longer than a scan. \
-             It only reads; nothing moves. Change how many images it reads at once in Settings.",
+            "Finds duplicates and look-alike photos. Reads every image and file that may have \
+             a copy, so it takes longer than a scan. It only reads; nothing moves. Change how \
+             many images it reads at once in Settings.",
         ));
-    let card = ui::card()
+    let card = ui::soft_card()
         .flex()
         .flex_col()
-        .gap(px(12.))
-        .p(px(14.))
+        .gap(px(14.))
+        .p(px(18.))
         .child(header);
 
     if let Some(analysis) = &workspace.scan.analysis {
@@ -128,7 +127,8 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         } else {
             ui::button("image-check-stop", "Stop", Variant::Ghost, true, true)
                 .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_analysis(cx)))
-        };
+        }
+        .rounded(px(ui::PILL));
         return card
             .child(
                 div()
@@ -157,6 +157,7 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
         .as_ref()
         .is_some_and(|scan| scan.similar_images_analyzed);
     let run = ui::rainbow_button("image-check-run", "", enabled, false)
+        .rounded(px(ui::PILL))
         .child(Icon::new(IconName::Images).small())
         .child(
             if saved
@@ -187,8 +188,5 @@ fn image_check(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
                 .filter(|_| !analyzed)
                 .map(ui::caption),
         )
-        .child(ui::rainbow_ring(
-            ui::CONTROL_RADIUS,
-            run.w_full().justify_center(),
-        ))
+        .child(ui::rainbow_ring(ui::PILL, run.w_full().justify_center()))
 }

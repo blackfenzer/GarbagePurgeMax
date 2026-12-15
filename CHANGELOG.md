@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **A calmer layout, Dia-style.** The top holds only a small centred pill with the logo and tabs. Search, the open folder and Scan moved to a dock at the bottom of the window.
+- **A warm paper background on every page**, and a warmer, calmer Clean up tab. White cards on gentle warm shadows instead of outlines, rounded pill buttons and findings, and the queue as a single warm-black card so the step that moves files stands out.
+
 ## 0.6.1 — development, 2026-12-12
 
 - **One-click updates.** In Settings, **Update to x.y.z** downloads this app's file from the release, checks it against a checksum list signed by the release workflow (Ed25519; the app has the public key built in, and a list for another version is refused), then runs the Windows setup silently or swaps in the new macOS app, and reopens it. Nothing downloads until you click. Portable and development builds still open the release page. This works from the version after this one: install it by hand once.

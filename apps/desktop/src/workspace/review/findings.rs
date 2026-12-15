@@ -7,9 +7,9 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, Div, ElementId, FontWeight, InteractiveElement as _,
-    IntoElement, ObjectFit, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, div, hsla, img, point, px,
+    AnyElement, Context, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ObjectFit, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    div, img, px,
 };
 use scan_engine::{CleanupKind, RiskTier, SIMILAR_IMAGE_DISTANCE, assess_risk};
 use scan_store::SavedScan;
@@ -137,21 +137,17 @@ impl Review {
             .flex_none()
             .w_full()
             .gap(px(2.))
-            .p(px(6.))
-            .rounded(px(ui::CARD_RADIUS))
-            .bg(color(ui::SURFACE))
             .child(
                 div()
-                    .px(px(12.))
-                    .pt(px(12.))
-                    .pb(px(14.))
+                    .px(px(14.))
+                    .pb(px(16.))
                     .child(ui::caption("Can go"))
                     .child(
                         div()
                             .font_family(ui::HEADING_FONT)
-                            .text_size(px(32.))
+                            .text_size(px(34.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(color(ui::ACCENT_TEXT))
+                            .text_color(color(ui::WARM_INK))
                             .child(can_go.map_or_else(|| "—".into(), format_bytes)),
                     ),
             )
@@ -167,25 +163,16 @@ impl Review {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .px(px(12.))
+                            .px(px(14.))
                             .py(px(10.))
-                            .rounded(px(ui::CONTROL_RADIUS))
-                            .border_1()
+                            .rounded(px(ui::PILL))
                             .cursor_pointer()
                             .map(|row| {
                                 if on {
-                                    row.bg(color(ui::WHITE))
-                                        .border_color(color(ui::BORDER))
-                                        .shadow(vec![BoxShadow {
-                                            color: hsla(240. / 360., 0.05, 0.04, 0.05),
-                                            offset: point(px(0.), px(1.)),
-                                            blur_radius: px(2.),
-                                            spread_radius: px(0.),
-                                            inset: false,
-                                        }])
+                                    row.bg(color(ui::WHITE)).shadow(ui::soft_shadow())
                                 } else {
-                                    row.border_color(gpui_kit::transparent_black())
-                                        .hover(|row| row.bg(gpui_kit::rgb(0xefeff1)))
+                                    row.text_color(color(ui::TEXT))
+                                        .hover(|row| row.bg(color(ui::WARM_HOVER)))
                                 }
                             })
                             .on_click(cx.listener(move |workspace, _, _, cx| match finding {
@@ -232,7 +219,8 @@ impl Review {
         let queue_all = rows.queue_all.map(|items| {
             let scan = scan.clone();
             let enabled = !locked && !items.is_empty();
-            let button = ui::button("queue-all", "Queue all", Variant::Ghost, enabled, true);
+            let button = ui::button("queue-all", "Queue all", Variant::Ghost, enabled, true)
+                .rounded(px(ui::PILL));
             if enabled {
                 button.on_click(cx.listener(move |workspace, _, _, cx| {
                     workspace.queue_cleanup(scan.clone(), items.clone(), cx)
@@ -272,11 +260,11 @@ impl Review {
         } else {
             None
         };
-        let mut card = ui::card().flex().flex_col().overflow_hidden();
+        let mut card = ui::soft_card().flex().flex_col().p(px(6.));
         let last = rows.items.len().saturating_sub(1);
         for (index, row) in rows.items.into_iter().enumerate() {
             card = card.child(row.when(index < last || rows.footer.is_some(), |row| {
-                row.border_b_1().border_color(color(ui::ROW_LINE))
+                row.border_b_1().border_color(color(ui::WARM_LINE))
             }));
         }
         if let Some(message) = message {
@@ -290,9 +278,17 @@ impl Review {
                     .child(message),
             );
         }
-        page.child(header)
-            .child(how_to)
-            .children(status::notice(self.kind, scan).map(ui::caption))
+        page.gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .px(px(4.))
+                    .child(header)
+                    .child(how_to)
+                    .children(status::notice(self.kind, scan).map(ui::caption)),
+            )
             .child(card.children(rows.footer))
     }
 
@@ -630,7 +626,7 @@ impl Review {
             div()
                 .flex_none()
                 .size(px(32.))
-                .rounded(px(6.))
+                .rounded(px(10.))
                 .overflow_hidden()
                 .bg(color(ui::WHITE))
                 .child(
@@ -646,22 +642,20 @@ impl Review {
             let pill = div()
                 .id(("keep", index))
                 .flex_none()
-                .px(px(10.))
-                .py(px(3.))
+                .px(px(12.))
+                .py(px(4.))
                 .rounded_full()
-                .border_1()
                 .text_xs()
+                .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .map(|pill| {
                     if kept {
-                        pill.bg(color(ui::INK))
-                            .border_color(color(ui::INK))
-                            .text_color(color(ui::WHITE))
+                        pill.bg(color(ui::WARM_INK)).text_color(color(ui::WHITE))
                     } else {
                         pill.bg(color(ui::WHITE))
-                            .border_color(color(ui::BORDER))
                             .text_color(color(ui::MUTED))
-                            .hover(|pill| pill.text_color(color(ui::INK)))
+                            .shadow(ui::soft_shadow())
+                            .hover(|pill| pill.text_color(color(ui::WARM_INK)))
                     }
                 })
                 .child(if kept { "Keeping" } else { "Keep" });
@@ -685,10 +679,10 @@ impl Review {
             .flex()
             .items_center()
             .gap(px(10.))
-            .px(px(10.))
+            .px(px(12.))
             .py(px(8.))
-            .rounded(px(ui::CONTROL_RADIUS))
-            .bg(color(ui::SUBTLE))
+            .rounded(px(16.))
+            .bg(color(ui::WARM_SUBTLE))
             .child(copy_check)
             .children(thumbnail)
             .child(ui::with_tooltip(
@@ -882,11 +876,9 @@ fn footer(text: String) -> Div {
 }
 
 fn empty_card(text: &'static str) -> Div {
-    div()
+    ui::soft_card()
         .px(px(8.))
-        .py(px(24.))
-        .rounded(px(ui::CONTROL_RADIUS))
-        .bg(color(ui::SUBTLE))
+        .py(px(32.))
         .text_size(px(13.))
         .text_color(color(ui::MUTED))
         .text_center()

@@ -111,6 +111,7 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
     let viewport = window.viewport_size();
     let gutter = ui::page_gutter(f32::from(viewport.width));
     let has_scan = workspace.results.is_saved() || workspace.scan.report.is_some();
+    let (top, dock) = bars(workspace, cx);
     let body = if workspace.scan.active.is_some() {
         loading_screen(workspace, cx)
     } else if !has_scan && tab != Tab::History {
@@ -139,19 +140,46 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
         .flex()
         .flex_col()
         .size_full()
-        .bg(color(ui::WHITE))
+        .bg(color(ui::CANVAS))
         .text_color(color(ui::INK))
         .text_size(px(14.))
-        .child(top_bar(workspace, cx))
+        .child(top)
         .child(div().flex_1().min_h(px(0.)).child(body))
+        .child(dock)
 }
 
-fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
-    let mut tabs = ui::segments().h(px(BAR_HEIGHT)).items_center();
+/// Dia's layout: a small centred pill with the logo and tabs on top (Settings and Info in
+/// the corner), and a dock at the bottom holding search, the folder and Scan.
+fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyElement) {
+    // Tabs are plain words; the open one sits on a warm pill.
+    let mut tabs = div().flex().flex_none().items_center().gap(px(4.));
     for tab in Tab::ALL {
-        let mut segment = ui::segment(("tab", tab as usize), tab.label(), workspace.tab == tab)
-            .h_full()
-            .py_0()
+        let on = workspace.tab == tab;
+        let mut segment = div()
+            .id(("tab", tab as usize))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(32.))
+            .px(px(16.))
+            .rounded(px(ui::PILL))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .map(|segment| {
+                if on {
+                    segment
+                        .bg(color(ui::WARM_HOVER))
+                        .text_color(color(ui::WARM_INK))
+                } else {
+                    segment.text_color(color(ui::MUTED)).hover(|segment| {
+                        segment
+                            .text_color(color(ui::WARM_INK))
+                            .bg(color(ui::WARM_HOVER))
+                    })
+                }
+            })
+            .child(tab.label())
             .on_click(cx.listener(move |workspace, _, _, cx| workspace.open_tab(tab, cx)));
         if tab == Tab::CleanUp
             && let Some(saved) = workspace.results.saved_scan()
@@ -172,19 +200,40 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         .and_then(|root| root.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Choose folder".into());
-    let folder = ui::with_tooltip(
-        ui::icon_label_button(
-            "choose-folder",
-            IconName::FolderOpen,
-            folder_name,
-            workspace.can_start_scan(),
-        )
+    // The open folder reads as a quiet label that you can click to change.
+    let folder = div()
+        .id("choose-folder")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
         .h(px(BAR_HEIGHT))
-        .py_0()
-        .text_size(px(14.)),
-        "Choose a folder to scan",
-    )
-    .on_click(cx.listener(|workspace, _, _, cx| workspace.choose_scan_folder(cx)));
+        .px(px(12.))
+        .rounded(px(ui::PILL))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color(ui::TEXT))
+        .child(Icon::new(IconName::FolderOpen).small())
+        .child(
+            div()
+                .max_w(px(160.))
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .overflow_hidden()
+                .child(folder_name),
+        )
+        .map(|folder| {
+            if workspace.can_start_scan() {
+                folder.cursor_pointer().hover(|folder| {
+                    folder
+                        .bg(color(ui::WARM_HOVER))
+                        .text_color(color(ui::WARM_INK))
+                })
+            } else {
+                folder.opacity(0.45)
+            }
+        });
+    let folder = ui::with_tooltip(folder, "Choose a folder to scan")
+        .on_click(cx.listener(|workspace, _, _, cx| workspace.choose_scan_folder(cx)));
     let scan_button = if let Some(active) = &workspace.scan.active {
         ui::button(
             "cancel-scan",
@@ -199,12 +248,16 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         )
         .h(px(BAR_HEIGHT - 3.))
         .py_0()
+        .px(px(16.))
+        .rounded(px(ui::PILL))
         .on_click(cx.listener(|workspace, _, _, cx| workspace.cancel_scan(cx)))
     } else {
         let enabled = saved_root.is_some() && workspace.can_start_scan();
         let button = ui::rainbow_button("scan", "", enabled, false)
             .h(px(BAR_HEIGHT - 3.))
             .py_0()
+            .px(px(16.))
+            .rounded(px(ui::PILL))
             .child(Icon::new(IconName::Glasses).small())
             .child("Scan");
         let button = ui::with_tooltip(button, "Scan the open folder again");
@@ -219,46 +272,93 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         }
     };
 
+    let corner_button = |id: &'static str, icon: IconName| {
+        ui::row_icon_button(id, icon)
+            .size(px(BAR_HEIGHT))
+            .rounded(px(ui::PILL))
+    };
     let mut bar = div()
         .relative()
         .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x(px(16.))
-        .gap_y(px(12.))
-        .px(px(20.))
-        .py(px(12.))
-        .border_b_1()
-        .border_color(color(ui::BORDER))
+        .justify_center()
+        .px(px(24.))
+        .pt(px(14.))
+        .pb(px(6.))
         .child(
             div()
                 .flex()
-                .flex_none()
                 .items_center()
-                .gap(px(10.))
-                .child(logo::logo("bar-logo", 26., scanning || analysing))
+                .gap(px(2.))
+                .p(px(4.))
+                .rounded(px(ui::PILL))
+                .bg(color(ui::WHITE))
+                .shadow(ui::soft_shadow())
+                .child(div().flex().px(px(10.)).child(logo::logo(
+                    "bar-logo",
+                    22.,
+                    scanning || analysing,
+                )))
+                .child(tabs),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(16.))
+                .right(px(20.))
+                .flex()
+                .gap(px(2.))
+                .child(
+                    ui::with_tooltip(corner_button("settings", IconName::Settings), "Settings")
+                        .on_click(cx.listener(|workspace, _, _, cx| {
+                            workspace.settings_open = true;
+                            workspace.info_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    ui::with_tooltip(
+                        corner_button("how-it-works", IconName::Info),
+                        "How Clinical works",
+                    )
+                    .on_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.info_open = !workspace.info_open;
+                        cx.notify();
+                    })),
+                ),
+        );
+    // The dock: one white pill, search first, then where you are and the one action.
+    let dock = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .px(px(24.))
+        .pt(px(8.))
+        .pb(px(18.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .w_full()
+                .max_w(px(680.))
+                .p(px(5.))
+                .rounded(px(ui::PILL))
+                .bg(color(ui::WHITE))
+                .shadow(ui::soft_shadow())
+                .child(
+                    div().flex_1().min_w(px(0.)).child(
+                        ui::search_box(workspace.search_input())
+                            .h(px(BAR_HEIGHT))
+                            .py_0(),
+                    ),
+                )
                 .child(
                     div()
-                        .font_family(ui::HEADING_FONT)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Clinical"),
-                ),
-        )
-        .child(tabs)
-        .child(
-            div().flex_1().min_w(px(220.)).max_w(px(420.)).child(
-                ui::search_box(workspace.search_input())
-                    .h(px(BAR_HEIGHT))
-                    .py_0(),
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .ml_auto()
+                        .flex_none()
+                        .w(px(1.))
+                        .h(px(20.))
+                        .bg(color(ui::WARM_LINE)),
+                )
                 .child(folder)
                 .child(
                     // The ring's colours flow while the pointer is over Scan.
@@ -272,33 +372,13 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
                         }))
                         .child(ui::rainbow_ring_flowing(
                             "scan-ring-flow",
-                            ui::CONTROL_RADIUS,
+                            ui::PILL,
                             workspace.scan_hovered,
                             scan_button,
                         )),
-                )
-                .child(
-                    ui::with_tooltip(
-                        ui::icon_button("settings", IconName::Settings).size(px(BAR_HEIGHT)),
-                        "Settings",
-                    )
-                    .on_click(cx.listener(|workspace, _, _, cx| {
-                        workspace.settings_open = true;
-                        workspace.info_open = false;
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    ui::with_tooltip(
-                        ui::icon_button("how-it-works", IconName::Info).size(px(BAR_HEIGHT)),
-                        "How Clinical works",
-                    )
-                    .on_click(cx.listener(|workspace, _, _, cx| {
-                        workspace.info_open = !workspace.info_open;
-                        cx.notify();
-                    })),
                 ),
-        );
+        )
+        .into_any_element();
     if scanning || analysing {
         // A thin rainbow under the bar while a scan or analysis runs.
         bar = bar.child(
@@ -315,7 +395,7 @@ fn top_bar(workspace: &Workspace, cx: &Context<Workspace>) -> AnyElement {
         // Painted after the page, so the page never covers it.
         bar = bar.child(deferred(info_popover(cx)).with_priority(1));
     }
-    bar.into_any_element()
+    (bar.into_any_element(), dock)
 }
 
 fn info_popover(cx: &Context<Workspace>) -> Div {

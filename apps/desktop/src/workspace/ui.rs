@@ -40,6 +40,56 @@ pub(super) const RAINBOW: [u32; 4] = [0x6e8bff, 0xb36bff, 0xff6fb5, 0xffa65c];
 pub(super) const CARD_RADIUS: f32 = 14.;
 pub(super) const CONTROL_RADIUS: f32 = 10.;
 
+/// The warm, softer look: a paper canvas behind every page, white cards floating on soft
+/// shadows instead of hairlines, pill-shaped controls, and the queue as one warm-black card.
+pub(super) const CANVAS: u32 = 0xf8f5f0;
+/// Rows inside a warm card, such as a group's copies.
+pub(super) const WARM_SUBTLE: u32 = 0xf7f3ed;
+/// Hover on the warm canvas.
+pub(super) const WARM_HOVER: u32 = 0xefe9e0;
+/// Separators inside a warm card.
+pub(super) const WARM_LINE: u32 = 0xf1ece5;
+/// Warm near-black for figures, selected pills and the queue card.
+pub(super) const WARM_INK: u32 = 0x1f1a17;
+/// Captions and secondary figures on a warm-black card.
+pub(super) const ON_DARK_MUTED: u32 = 0xa8a29e;
+/// Inset boxes on a warm-black card.
+pub(super) const DARK_SUBTLE: u32 = 0x2c2622;
+/// Separators on a warm-black card.
+pub(super) const DARK_LINE: u32 = 0x3b342f;
+pub(super) const SOFT_RADIUS: f32 = 22.;
+/// Wider than any control, so corners round to a full pill.
+pub(super) const PILL: f32 = 999.;
+
+/// A faint warm shadow: a tight contact line and a wide, soft lift.
+pub(super) fn soft_shadow() -> Vec<BoxShadow> {
+    let warm = |alpha| hsla(28. / 360., 0.35, 0.18, alpha);
+    vec![
+        BoxShadow {
+            color: warm(0.05),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(2.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: warm(0.06),
+            offset: point(px(0.), px(10.)),
+            blur_radius: px(30.),
+            spread_radius: px(-6.),
+            inset: false,
+        },
+    ]
+}
+
+/// A borderless white card on soft shadows, for the warm canvas.
+pub(super) fn soft_card() -> Div {
+    div()
+        .rounded(px(SOFT_RADIUS))
+        .bg(color(WHITE))
+        .shadow(soft_shadow())
+}
+
 pub(super) fn color(hex: u32) -> Hsla {
     rgb(hex).into()
 }
@@ -601,12 +651,8 @@ pub(super) fn search_box(input: &Entity<InputState>) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .px(px(10.))
+        .px(px(12.))
         .py(px(3.))
-        .rounded(px(CONTROL_RADIUS))
-        .border_1()
-        .border_color(color(BORDER))
-        .bg(color(SUBTLE))
         .text_color(color(MUTED))
         .child(Icon::new(IconName::Search).small())
         .child(
@@ -618,12 +664,11 @@ pub(super) fn search_box(input: &Entity<InputState>) -> Div {
         .child(
             div()
                 .flex_none()
-                .px(px(6.))
+                .px(px(8.))
                 .py(px(1.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(color(BORDER))
-                .bg(color(WHITE))
+                .rounded(px(PILL))
+                .bg(color(WARM_SUBTLE))
+                .text_color(color(FAINT))
                 .text_size(px(11.))
                 .child(if cfg!(target_os = "macos") {
                     "⌘K"
