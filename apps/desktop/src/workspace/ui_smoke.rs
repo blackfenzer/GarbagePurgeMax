@@ -584,6 +584,63 @@ pub(crate) fn run(shots: &Path) -> Result<(), Box<dyn Error>> {
     }
     capture(&mut cx, window.into(), &shots.join("files-scrolled.png"))?;
 
+    // With every column shown the table is wider than the window: its scrollbar stays in
+    // view, and a sideways wheel (what Shift+wheel sends on Windows) moves the columns.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.results.scroll_files_to(0);
+        workspace
+            .results
+            .page
+            .set_offset(gpui::point(px(0.0), px(0.0)));
+        workspace
+            .results
+            .set_columns(&super::results::FileColumn::ALL, cx);
+        cx.notify();
+    })?;
+    for _ in 0..3 {
+        settle(&mut cx);
+    }
+    let before = window.update(&mut cx, |workspace, _, _| {
+        workspace.results.sideways.offset().x
+    })?;
+    capture(&mut cx, window.into(), &shots.join("files-columns.png"))?;
+    // Scroll the page to its end so the rows fill the window above the bottom dock, then
+    // point at them.
+    window.update(&mut cx, |workspace, _, cx| {
+        let page = &workspace.results.page;
+        page.set_offset(gpui::point(px(0.0), -page.max_offset().y));
+        cx.notify();
+    })?;
+    settle(&mut cx);
+    let over_rows = gpui::point(px(400.0), px(420.0));
+    cx.simulate_event(
+        window.into(),
+        gpui::MouseMoveEvent {
+            position: over_rows,
+            ..Default::default()
+        },
+    );
+    cx.simulate_event(
+        window.into(),
+        gpui::ScrollEvent {
+            position: over_rows,
+            delta: gpui::ScrollDelta::Lines(gpui::point(-20.0, 0.0)),
+            ..Default::default()
+        },
+    );
+    settle(&mut cx);
+    let (after, max) = window.update(&mut cx, |workspace, _, _| {
+        let handle = &workspace.results.sideways;
+        (handle.offset().x, handle.max_offset().x)
+    })?;
+    capture(&mut cx, window.into(), &shots.join("files-sideways.png"))?;
+    ensure(
+        after < before,
+        &format!(
+            "a sideways wheel scrolls the table's columns: {before:?} -> {after:?}, max {max:?}"
+        ),
+    )?;
+
     // Clear all empties the queue in one step, and nothing moves.
     window.update(&mut cx, |workspace, _, cx| {
         let ids = workspace

@@ -51,7 +51,7 @@ pub(super) fn render(
         // The scrolling column's inner width: the window less the details panel and margins.
         .children(capacity_header(
             workspace,
-            width - (DETAILS_WIDTH + gutter) - gutter - 4.,
+            width - (DETAILS_WIDTH + ui::SHADOW_ROOM - 12. + gutter) - gutter - 4.,
         ))
         .children(workspace.scan.error.clone().map(error_text))
         .child(
@@ -91,14 +91,21 @@ pub(super) fn render(
             div()
                 .id("space-details")
                 .flex_none()
-                .w(px(DETAILS_WIDTH + gutter))
+                .w(px(DETAILS_WIDTH + ui::SHADOW_ROOM - 12. + gutter))
                 .h_full()
                 .overflow_y_scroll()
                 .pt(px(ui::SAFE_TOP))
-                .pl(px(12.))
+                // Room for the card's soft shadow, which a scroll area would clip.
+                .pl(px(ui::SHADOW_ROOM))
                 .pr(px(gutter))
                 .pb(px(ui::SAFE_BOTTOM))
-                .child(details(workspace, cx))
+                // A new pick is dealt in from the right like a tarot card and turned face up.
+                .child(ui::tarot_reveal(
+                    details_key(workspace),
+                    72.,
+                    details(workspace, cx),
+                    card_back(),
+                ))
         }))
         .into_any_element()
 }
@@ -507,17 +514,53 @@ struct Details {
 
 /// The details panel: the file picked in the table, else the box picked in the treemap,
 /// else the open folder.
+/// The details card's back, shown while it is dealt in: warm black with the logo.
+fn card_back() -> Div {
+    div()
+        .relative()
+        .size_full()
+        .rounded(px(ui::SOFT_RADIUS))
+        .bg(color(ui::WARM_INK))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(76.))
+                        .rounded_full()
+                        .bg(color(ui::WHITE))
+                        .child(gpui_kit::img(crate::assets::CLINICAL_LOGO).size(px(40.))),
+                ),
+        )
+}
+
+/// Which item the details card shows, so a new pick replays its entrance.
+fn details_key(workspace: &Workspace) -> usize {
+    use std::hash::{Hash as _, Hasher as _};
+    let shown = workspace
+        .results
+        .selected_file()
+        .map(|(_, _, file)| file.path.clone())
+        .or_else(|| workspace.space_map.focus().map(|focus| focus.path));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    shown.hash(&mut hasher);
+    hasher.finish() as usize
+}
+
 fn details(workspace: &Workspace, cx: &Context<Workspace>) -> Div {
-    let panel = div()
+    let panel = ui::soft_card()
         .flex()
         .flex_col()
         .w_full()
         .gap(px(14.))
-        .p(px(16.))
-        .rounded(px(ui::CARD_RADIUS))
-        .border_1()
-        .border_color(color(ui::BORDER))
-        .bg(color(ui::WHITE));
+        .p(px(18.));
     let Some(scan) = workspace.results.saved_scan() else {
         return panel.child(
             div()

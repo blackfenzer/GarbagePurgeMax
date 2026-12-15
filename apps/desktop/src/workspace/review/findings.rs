@@ -289,7 +289,12 @@ impl Review {
                     .child(how_to)
                     .children(status::notice(self.kind, scan).map(ui::caption)),
             )
-            .child(card.children(rows.footer))
+            // Switching finding eases the new list in.
+            .child(ui::enter(
+                ("finding-list", finding_key(finding)),
+                10.,
+                card.children(rows.footer),
+            ))
     }
 
     fn rows(
@@ -596,7 +601,11 @@ impl Review {
                         )))
                     },
                 );
-        div().flex().flex_col().child(row).child(copies)
+        div().flex().flex_col().child(row).child(ui::enter(
+            ("group-copies", group_id as usize),
+            6.,
+            copies,
+        ))
     }
 
     /// One file inside an open group: thumbnail, path, risk and the Keep pill.
@@ -756,6 +765,14 @@ impl Review {
                     next,
                 )),
         )
+    }
+}
+
+/// A finding as a number, for keying its list's entrance.
+fn finding_key(finding: Finding) -> usize {
+    match finding {
+        Finding::Kind(kind) => kind as usize,
+        Finding::Rule(rule) => 100 + rule,
     }
 }
 

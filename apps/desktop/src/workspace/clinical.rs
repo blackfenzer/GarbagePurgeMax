@@ -154,47 +154,96 @@ pub(super) fn render(workspace: &Workspace, window: &Window, cx: &Context<Worksp
         .child(dock)
 }
 
+const TAB_HEIGHT: f32 = 32.;
+const TAB_GAP: f32 = 4.;
+
+/// A tab's width: 16 px either side of its 14 px Monaspace label (8.4 px a character),
+/// plus the badge's digits (11 px, 6.6 px each, 6 px padding a side) and a 6 px gap.
+fn tab_width(label: &str, badge: Option<&str>) -> f32 {
+    let text = label.chars().count() as f32 * 8.4;
+    let badge = badge.map_or(0., |digits| 6. + digits.chars().count() as f32 * 6.6 + 12.);
+    32. + text + badge
+}
+
 /// Dia's layout: a small centred pill with the logo and tabs on top (Settings and Info in
 /// the corner), and a dock at the bottom holding search, the folder and Scan.
 fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyElement) {
-    // Tabs are plain words; the open one sits on a warm pill.
-    let mut tabs = div().flex().flex_none().items_center().gap(px(4.));
+    // Tabs are plain words. One warm pill sits behind the open tab and slides over from the
+    // tab open before; Monaspace is fixed width, so each tab's width is known up front.
+    let badge = workspace.results.saved_scan().and_then(|saved| {
+        let groups = saved.duplicate_group_count + saved.similar_group_count;
+        (groups > 0).then(|| groups.to_string())
+    });
+    let widths = Tab::ALL.map(|tab| {
+        tab_width(
+            tab.label(),
+            badge.as_deref().filter(|_| tab == Tab::CleanUp),
+        )
+    });
+    let left_of =
+        |tab: Tab| widths[..tab as usize].iter().sum::<f32>() + TAB_GAP * tab as usize as f32;
+    let from = (
+        left_of(workspace.previous_tab),
+        widths[workspace.previous_tab as usize],
+    );
+    let to = (left_of(workspace.tab), widths[workspace.tab as usize]);
+    let pill = div()
+        .absolute()
+        .top_0()
+        .h(px(TAB_HEIGHT))
+        .rounded(px(ui::PILL))
+        .bg(color(ui::WARM_HOVER));
+    let pill = if from == to || cfg!(feature = "ui-smoke") {
+        pill.left(px(to.0)).w(px(to.1)).into_any_element()
+    } else {
+        pill.with_animation(
+            (
+                "tab-pill",
+                workspace.previous_tab as usize * Tab::ALL.len() + workspace.tab as usize,
+            ),
+            Animation::new(ui::MOTION).with_easing(ease_out_quint()),
+            move |pill, progress| {
+                pill.left(px(from.0 + (to.0 - from.0) * progress))
+                    .w(px(from.1 + (to.1 - from.1) * progress))
+            },
+        )
+        .into_any_element()
+    };
+    let mut tabs = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(TAB_GAP))
+        .child(pill);
     for tab in Tab::ALL {
         let on = workspace.tab == tab;
-        let mut segment = div()
+        let segment = div()
             .id(("tab", tab as usize))
             .flex()
             .items_center()
+            .justify_center()
             .gap(px(6.))
-            .h(px(32.))
-            .px(px(16.))
+            .w(px(widths[tab as usize]))
+            .h(px(TAB_HEIGHT))
             .rounded(px(ui::PILL))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .cursor_pointer()
             .map(|segment| {
                 if on {
-                    segment
-                        .bg(color(ui::WARM_HOVER))
-                        .text_color(color(ui::WARM_INK))
+                    segment.text_color(color(ui::WARM_INK))
                 } else {
                     segment.text_color(color(ui::MUTED)).hover(|segment| {
                         segment
                             .text_color(color(ui::WARM_INK))
-                            .bg(color(ui::WARM_HOVER))
+                            .bg(color(ui::WARM_SUBTLE))
                     })
                 }
             })
             .child(tab.label())
+            .children(badge.clone().filter(|_| tab == Tab::CleanUp).map(ui::badge))
             .on_click(cx.listener(move |workspace, _, _, cx| workspace.open_tab(tab, cx)));
-        if tab == Tab::CleanUp
-            && let Some(saved) = workspace.results.saved_scan()
-        {
-            let groups = saved.duplicate_group_count + saved.similar_group_count;
-            if groups > 0 {
-                segment = segment.child(ui::badge(groups.to_string()));
-            }
-        }
         tabs = tabs.child(segment);
     }
 
@@ -397,7 +446,7 @@ fn bars(workspace: &Workspace, cx: &Context<Workspace>) -> (AnyElement, AnyEleme
     }
     if workspace.info_open {
         // Painted after the page, so the page never covers it.
-        bar = bar.child(deferred(info_popover(cx)).with_priority(1));
+        bar = bar.child(deferred(ui::pop_in("info-popover", info_popover(cx))).with_priority(1));
     }
     (bar.into_any_element(), dock)
 }
@@ -436,6 +485,7 @@ fn info_popover(cx: &Context<Workspace>) -> Div {
 
 impl Workspace {
     pub(super) fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.previous_tab = self.tab;
         self.tab = tab;
         self.info_open = false;
         for page in tab.pages() {
@@ -803,10 +853,9 @@ impl Workspace {
     /// The toast card at the bottom of the window.
     pub(super) fn toast_view(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
-        let close = |workspace: &mut Self, cx: &mut Context<Self>| {
-            workspace.toast = None;
-            workspace.toast_timer = None;
-            cx.notify();
+        let serial = toast.serial;
+        let close = move |workspace: &mut Self, cx: &mut Context<Self>| {
+            workspace.hide_toast(serial, cx);
         };
         let action = toast.action;
         let card = div()
@@ -819,12 +868,10 @@ impl Workspace {
             .py_2()
             .relative()
             .overflow_hidden()
-            .rounded(px(ui::CARD_RADIUS))
-            .border_1()
-            .border_color(color(ui::BORDER))
+            .rounded(px(ui::SOFT_RADIUS))
             .bg(color(ui::WHITE))
             .text_sm()
-            .shadow_lg()
+            .shadow(ui::soft_shadow())
             .child(toast.message.clone())
             // A thin bar runs down while the toast waits to hide itself.
             .child(
@@ -842,14 +889,15 @@ impl Workspace {
                     ),
             )
             .children(toast.action.map(|(label, page)| {
-                ui::button("toast-action", label, Variant::Primary, true, true).on_click(
-                    cx.listener(move |workspace, _, _, cx| {
+                ui::button("toast-action", label, Variant::Primary, true, true)
+                    .bg(color(ui::WARM_INK))
+                    .rounded(px(ui::PILL))
+                    .on_click(cx.listener(move |workspace, _, _, cx| {
                         cx.stop_propagation();
                         workspace.show_page(page);
                         workspace.load_page(page, cx);
                         close(workspace, cx);
-                    }),
-                )
+                    }))
             }))
             .child(
                 ui::button("toast-dismiss", "Dismiss", Variant::Quiet, true, true).on_click(
@@ -868,12 +916,18 @@ impl Workspace {
                         close(workspace, cx);
                     }))
             });
+        // It rises in above the dock and sinks back down when it goes.
+        let card = if toast.leaving {
+            ui::leave(("toast-out", serial), 24., card)
+        } else {
+            ui::enter(("toast-in", serial), 24., card)
+        };
         Some(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(24.))
+                .bottom(px(ui::SAFE_BOTTOM))
                 .flex()
                 .justify_center()
                 .child(card)

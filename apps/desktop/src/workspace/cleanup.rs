@@ -246,32 +246,37 @@ impl Cleanup {
                                 workspace.remove_cleanup(vec![id], cx)
                             }))
                         };
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .text_size(px(13.))
-                            .child(ui::with_tooltip(
-                                div()
-                                    .id(("queued-name", id as u64))
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .child(name),
-                                source.display().to_string(),
-                            ))
-                            .children(self.notes.get(source).map(|reason| {
-                                ui::claude_chip(("queued-claude", id as u64), reason)
-                            }))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(color(ui::ON_DARK_MUTED))
-                                    .child(format_bytes(item.entry.proof.logical_bytes)),
-                            )
-                            .child(remove)
+                        // A newly queued item eases in.
+                        ui::enter(
+                            ("queued-row", id as usize),
+                            6.,
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .text_size(px(13.))
+                                .child(ui::with_tooltip(
+                                    div()
+                                        .id(("queued-name", id as u64))
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .overflow_hidden()
+                                        .child(name),
+                                    source.display().to_string(),
+                                ))
+                                .children(self.notes.get(source).map(|reason| {
+                                    ui::claude_chip(("queued-claude", id as u64), reason)
+                                }))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(color(ui::ON_DARK_MUTED))
+                                        .child(format_bytes(item.entry.proof.logical_bytes)),
+                                )
+                                .child(remove),
+                        )
                     })),
             );
         }

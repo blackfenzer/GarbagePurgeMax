@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -66,6 +67,8 @@ pub(super) struct Results {
     list: UniformListScrollHandle,
     /// The Space tab's own scroll, chained with the table's: see `chain_scroll`.
     pub(super) page: ScrollHandle,
+    /// The table's sideways scroll, shown by an always-visible scrollbar.
+    pub(super) sideways: ScrollHandle,
     /// A bounded thumbnail of the picked image, by its path. GPUI never decodes the file.
     thumbnail: Option<(PathBuf, Arc<Image>)>,
     thumbnail_request: Option<Task<()>>,
@@ -130,6 +133,7 @@ impl Results {
             detail: None,
             list: UniformListScrollHandle::new(),
             page: ScrollHandle::new(),
+            sideways: ScrollHandle::new(),
             thumbnail: None,
             thumbnail_request: None,
             _subscriptions: vec![search],
@@ -475,10 +479,9 @@ impl Results {
                         })),
                 )
         });
-        div()
-            .relative()
-            .child(button)
-            .children(popover.map(|menu| deferred(menu).with_priority(1)))
+        div().relative().child(button).children(
+            popover.map(|menu| deferred(ui::pop_in("file-columns-pop", menu)).with_priority(1)),
+        )
     }
 
     /// The header and virtualized rows. They scroll sideways together when the columns
@@ -581,16 +584,32 @@ impl Results {
         // then the rows; back up, the rows return to their top before the page moves.
         let page = self.page.clone();
         let list = self.list.0.borrow().base_handle.clone();
+        let sideways = self.sideways.clone();
         let chain = canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture || !hitbox.is_hovered(window) {
+                    // `should_handle_scroll`, not `is_hovered`: the rows on top let wheel events
+                    // through but hide this canvas from hover. Dialogs still block it.
+                    if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
                         return;
                     }
                     let delta = event.delta.pixel_delta(window.line_height());
-                    // Sideways scrolling stays with the table's columns.
-                    if delta.y.abs() <= delta.x.abs() {
+                    // Sideways moves the columns: a tilt wheel or trackpad swipe, or Shift with
+                    // a plain wheel (Windows sends that sideways already; elsewhere it may not).
+                    let dx = if event.modifiers.shift && delta.x == px(0.) {
+                        delta.y
+                    } else if delta.x.abs() > delta.y.abs() {
+                        delta.x
+                    } else {
+                        px(0.)
+                    };
+                    if dx != px(0.) {
+                        if scroll_sideways(&sideways, dx) {
+                            window.refresh();
+                        }
+                        // Otherwise the page would take it as an up-or-down scroll.
+                        cx.stop_propagation();
                         return;
                     }
                     if chain_scroll(&page, &list, delta.y) {
@@ -612,6 +631,9 @@ impl Results {
                     .w_full()
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
+                    .track_scroll(&self.sideways)
+                    // Room for the scrollbar, so it never covers the last row.
+                    .pb(px(SCROLLBAR_SPACE))
                     .border_t_1()
                     .border_color(color(ui::BORDER))
                     .child(
@@ -625,6 +647,9 @@ impl Results {
                     ),
             )
             .children(to_top)
+            // Always shown, so columns past the window's edge can be reached with a mouse:
+            // drag it, or use Shift with the wheel.
+            .child(Scrollbar::horizontal(&self.sideways).mode(ScrollbarMode::Always))
             .into_any_element()
     }
 
@@ -913,6 +938,20 @@ fn column_cell(column: FileColumn) -> Div {
     } else {
         cell
     }
+}
+
+/// Height kept free under the table for its horizontal scrollbar.
+const SCROLLBAR_SPACE: f32 = 12.;
+
+/// Moves the table's columns by `dx` (negative shows columns further right). Returns
+/// whether they moved.
+fn scroll_sideways(columns: &ScrollHandle, dx: Pixels) -> bool {
+    let offset = columns.offset();
+    let x = (offset.x + dx).clamp((-columns.max_offset().x).min(px(0.)), px(0.));
+    if x != offset.x {
+        columns.set_offset(point(x, offset.y));
+    }
+    x != offset.x
 }
 
 /// Moves `dy` (negative scrolls down) through the page and the rows in order: down, the page

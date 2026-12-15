@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-15
 
+- **A new app icon.** The blended-rainbow hourglass on warm paper, matching the app.
+- **Details cards are dealt like tarot cards.** Picking a file or box on Space slides its card in from the right, back up, then turns it face up.
+- **Popovers and menus drop softly into place**, and card shadows are no longer cut off at the edges of a column.
+- **The files table scrolls sideways with a plain mouse.** A horizontal scrollbar stays visible under the table and can be dragged, and Shift+wheel moves the columns on every platform. Before, only a trackpad could reach columns past the window's edge. Wheel handling over the rows now uses GPUI's scroll hit test, so the rows no longer hide the table from it.
 - **A calmer layout, Dia-style.** The top holds only a small centred pill with the logo and tabs. Search, the open folder and Scan moved to a dock at the bottom of the window. Both float over the page, which scrolls underneath and fades out behind them.
 - **Move to Trash is a calm red**, not the rainbow, since it is the one step that moves files.
 - **Scan is a solid dark pill** in the dock.
+- **Smooth motion throughout.** The tab pill slides between tabs, the toast rises in and sinks away, and cards, lists, dialogs and queued items ease in, all drawn in step with the display.
 - **Size bar labels no longer overlap** in a narrow window; labels that would touch are left out.
 - **A calmer scanning logo.** The hourglass now breathes, fading softly in and out, instead of draining and flipping. It always appears, where the old animation sometimes showed blank frames.
 - **A warm paper background on every page**, and a warmer, calmer Clean up tab. White cards on gentle warm shadows instead of outlines, rounded pill buttons and findings, and the queue as a single warm-black card so the step that moves files stands out.

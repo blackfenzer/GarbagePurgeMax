@@ -66,6 +66,8 @@ pub(crate) struct Workspace {
     update: update::UpdateCheck,
     /// The open inspection tab.
     tab: clinical::Tab,
+    /// The tab open before it, which the top bar's pill slides from.
+    previous_tab: clinical::Tab,
     /// Whether the Settings dialog is open.
     settings_open: bool,
     /// Whether the "How it works" popover under the ⓘ button is open.
@@ -96,6 +98,11 @@ struct Toast {
     message: String,
     /// A button that opens a page: its label and the page.
     action: Option<(&'static str, Page)>,
+    /// Which toast this is, so each one eases in afresh and a late timer cannot hide a
+    /// newer one.
+    serial: usize,
+    /// Set while it eases out, just before it is removed.
+    leaving: bool,
 }
 
 impl Render for Workspace {
@@ -183,6 +190,7 @@ impl Workspace {
             trash: None,
             update: update::UpdateCheck::default(),
             tab: clinical::Tab::default(),
+            previous_tab: clinical::Tab::default(),
             settings_open: false,
             info_open: false,
             toast: None,
@@ -262,14 +270,39 @@ impl Workspace {
         action: Option<(&'static str, Page)>,
         cx: &mut Context<Self>,
     ) {
-        self.toast = Some(Toast { message, action });
+        let serial = self.toast.as_ref().map_or(0, |toast| toast.serial + 1);
+        self.toast = Some(Toast {
+            message,
+            action,
+            serial,
+            leaving: false,
+        });
         self.toast_timer = Some(cx.spawn(async move |workspace, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(TOAST_SECONDS))
                 .await;
+            let _ = workspace.update(cx, |workspace, cx| workspace.hide_toast(serial, cx));
+        }));
+        cx.notify();
+    }
+
+    /// Eases toast `serial` out, then removes it.
+    fn hide_toast(&mut self, serial: usize, cx: &mut Context<Self>) {
+        let Some(toast) = self.toast.as_mut().filter(|toast| toast.serial == serial) else {
+            return;
+        };
+        toast.leaving = true;
+        self.toast_timer = Some(cx.spawn(async move |workspace, cx| {
+            cx.background_executor().timer(ui::MOTION).await;
             let _ = workspace.update(cx, |workspace, cx| {
-                workspace.toast = None;
-                cx.notify();
+                if workspace
+                    .toast
+                    .as_ref()
+                    .is_some_and(|toast| toast.serial == serial)
+                {
+                    workspace.toast = None;
+                    cx.notify();
+                }
             });
         }));
         cx.notify();

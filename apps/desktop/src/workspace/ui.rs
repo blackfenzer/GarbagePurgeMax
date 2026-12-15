@@ -10,9 +10,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use std::time::Duration;
 
 use gpui_kit::{
-    AnyElement, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, hsla, linear_color_stop, linear_gradient, point, px, rgb, rgba,
+    Animation, AnimationExt as _, AnyElement, BoxShadow, Div, ElementId, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, hsla, linear_color_stop, linear_gradient,
+    point, px, rgb, rgba,
 };
 
 pub(super) const INK: u32 = 0x0a0a0b;
@@ -57,6 +58,9 @@ pub(super) const DARK_SUBTLE: u32 = 0x2c2622;
 /// Separators on a warm-black card.
 pub(super) const DARK_LINE: u32 = 0x3b342f;
 pub(super) const SOFT_RADIUS: f32 = 22.;
+/// How far `soft_shadow` reaches past a card's sides. A scroll area clips its content at
+/// its edges, so columns of soft cards keep at least this much padding.
+pub(super) const SHADOW_ROOM: f32 = 24.;
 /// Room a page leaves above its content for the floating tab pill.
 pub(super) const SAFE_TOP: f32 = 76.;
 /// Room a page leaves below its content for the floating dock.
@@ -111,6 +115,135 @@ pub(super) fn soft_card() -> Div {
 
 pub(super) fn color(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+/// How long things take to ease in or out. GPUI draws animation frames in step with the
+/// display, so this runs at up to 120 fps on a ProMotion screen and stops drawing when done.
+pub(super) const MOTION: Duration = Duration::from_millis(280);
+
+/// `element` eases in, from transparent and `rise` px lower, each time `id` changes; a
+/// new id is a new entrance. The headless smoke window never advances animations, so there
+/// it shows at rest.
+pub(super) fn enter<E>(id: impl Into<ElementId>, rise: f32, element: E) -> AnyElement
+where
+    E: IntoElement + gpui_kit::Styled + 'static,
+{
+    if cfg!(feature = "ui-smoke") {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(
+            id,
+            Animation::new(MOTION).with_easing(gpui_kit::ease_out_quint()),
+            move |element, progress| element.opacity(progress).top(px((1. - progress) * rise)),
+        )
+        .into_any_element()
+}
+
+/// A popover or menu fading in as it drops 6 px into place. It moves by margin, not `top`,
+/// because popovers are placed with `top` themselves.
+pub(super) fn pop_in<E>(id: impl Into<ElementId>, element: E) -> AnyElement
+where
+    E: IntoElement + gpui_kit::Styled + 'static,
+{
+    if cfg!(feature = "ui-smoke") {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(
+            id,
+            Animation::new(Duration::from_millis(180)).with_easing(gpui_kit::ease_out_quint()),
+            |element, progress| element.opacity(progress).mt(px((progress - 1.) * 6.)),
+        )
+        .into_any_element()
+}
+
+/// How long a tarot-style card reveal takes: arrive, turn edge-on, turn face up.
+const REVEAL: Duration = Duration::from_millis(640);
+
+/// Where a tarot-style reveal stands `progress` (0..1) through: how far the card still is
+/// to the right (1 = the full shift, 0 = in place), how much of its width shows (1 = all,
+/// 0 = edge-on), and whether its back is up. It arrives back up, turns edge-on, then turns
+/// face up; the turn follows a quarter circle each way, as a card's width does when turned.
+pub(super) fn tarot(progress: f32) -> (f32, f32, bool) {
+    const ARRIVE: f32 = 0.45;
+    const EDGE_ON: f32 = 0.72;
+    let t = progress.clamp(0., 1.);
+    if t < ARRIVE {
+        let arrived = t / ARRIVE;
+        ((1. - arrived).powi(3), 1., true)
+    } else if t < EDGE_ON {
+        let turned = (t - ARRIVE) / (EDGE_ON - ARRIVE);
+        (0., (turned * std::f32::consts::FRAC_PI_2).cos(), true)
+    } else {
+        let turned = (t - EDGE_ON) / (1. - EDGE_ON);
+        (0., (turned * std::f32::consts::FRAC_PI_2).sin(), false)
+    }
+}
+
+/// Deals `front` in like a tarot card each time `key` changes: it slides in from `shift`
+/// px to the right showing `back`, turns edge-on and turns face up. GPUI cannot rotate an
+/// element, so the turn is drawn: two canvas-coloured edges close in from the sides and
+/// open again, and the back covers the front until the card is edge-on. Every layer runs on
+/// its own animation with the same timing, started in the same frame, so they move as one.
+pub(super) fn tarot_reveal(
+    key: usize,
+    shift: f32,
+    front: impl IntoElement,
+    back: impl IntoElement,
+) -> AnyElement {
+    if cfg!(feature = "ui-smoke") {
+        return front.into_any_element();
+    }
+    let timing = || Animation::new(REVEAL);
+    let edge = |id: &'static str| {
+        div()
+            .absolute()
+            .top(px(-1.))
+            .bottom(px(-1.))
+            .bg(color(CANVAS))
+            .map(|edge| {
+                if id == "tarot-left" {
+                    edge.left(px(-1.))
+                } else {
+                    edge.right(px(-1.))
+                }
+            })
+            .with_animation((id, key), timing(), |edge, progress| {
+                edge.w(gpui_kit::relative((1. - tarot(progress).1) / 2.))
+            })
+    };
+    div()
+        .relative()
+        .child(front)
+        .child(div().absolute().inset_0().child(back).with_animation(
+            ("tarot-back", key),
+            timing(),
+            |back, progress| back.opacity(if tarot(progress).2 { 1. } else { 0. }),
+        ))
+        .child(edge("tarot-left"))
+        .child(edge("tarot-right"))
+        .with_animation(("tarot-card", key), timing(), move |card, progress| {
+            card.left(px(tarot(progress).0 * shift))
+        })
+        .into_any_element()
+}
+
+/// `element` eases out, fading and sinking `drop` px, for something about to be removed.
+pub(super) fn leave<E>(id: impl Into<ElementId>, drop: f32, element: E) -> AnyElement
+where
+    E: IntoElement + gpui_kit::Styled + 'static,
+{
+    if cfg!(feature = "ui-smoke") {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(
+            id,
+            Animation::new(MOTION).with_easing(gpui_kit::ease_in_out),
+            move |element, progress| element.opacity(1. - progress).top(px(progress * drop)),
+        )
+        .into_any_element()
 }
 
 /// A hairline-bordered white card.
@@ -678,7 +811,9 @@ pub(super) fn modal(
         .px_5()
         .bg(rgba(0x0a0a0b2e))
         .occlude()
-        .child(
+        .child(enter(
+            (id, 2usize),
+            12.,
             div()
                 .flex()
                 .flex_col()
@@ -731,7 +866,7 @@ pub(super) fn modal(
                         .border_color(color(BORDER))
                         .child(footer)
                 })),
-        )
+        ))
         .into_any_element()
 }
 
@@ -765,4 +900,24 @@ pub(super) fn claude_chip(id: impl Into<ElementId>, reason: &str) -> Stateful<Di
             .child("Claude"),
         format!("Suggested by Claude: {reason}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tarot;
+
+    #[test]
+    fn tarot_card_arrives_back_up_turns_edge_on_then_face_up() {
+        // Starts a full shift away, back up, at full width.
+        assert_eq!(tarot(0.), (1., 1., true));
+        // Arrived, then turning: narrower, back still up.
+        let (away, width, back) = tarot(0.6);
+        assert!(away == 0. && width < 1. && back);
+        // Edge-on at the turn, then the face shows and widens to full.
+        assert!(tarot(0.72).1 < 0.01);
+        let (_, width, back) = tarot(0.85);
+        assert!(width > 0. && width < 1. && !back);
+        let (away, width, back) = tarot(1.);
+        assert!(away == 0. && (width - 1.).abs() < 1e-6 && !back);
+    }
 }

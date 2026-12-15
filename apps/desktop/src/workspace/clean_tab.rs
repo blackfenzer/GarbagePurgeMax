@@ -32,9 +32,9 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
         .flex()
         .size_full()
         .child(
-            side("clean-up-findings", 280. + gutter)
-                .pl(px(gutter))
-                .pr(px(12.))
+            side("clean-up-findings", 280. + ui::SHADOW_ROOM - 12. + gutter)
+                .pl(px(gutter.max(ui::SHADOW_ROOM)))
+                .pr(px(ui::SHADOW_ROOM))
                 .flex()
                 .flex_col()
                 .gap(px(20.))
@@ -49,14 +49,15 @@ pub(super) fn render(workspace: &Workspace, gutter: f32, cx: &Context<Workspace>
                 .h_full()
                 .overflow_y_scroll()
                 .pt(px(ui::SAFE_TOP))
-                .px(px(12.))
+                // Room for the cards' soft shadows, which a scroll area would clip.
+                .px(px(ui::SHADOW_ROOM))
                 .pb(px(ui::SAFE_BOTTOM))
                 .child(workspace.review.render_list(&workspace.cleanup, locked, cx)),
         )
         .child(
-            side("clean-up-queue", 316. + gutter)
-                .pl(px(12.))
-                .pr(px(gutter))
+            side("clean-up-queue", 316. + ui::SHADOW_ROOM - 12. + gutter)
+                .pl(px(ui::SHADOW_ROOM))
+                .pr(px(gutter.max(ui::SHADOW_ROOM)))
                 .child(workspace.cleanup.render_tray(locked, cx)),
         )
         .into_any_element()

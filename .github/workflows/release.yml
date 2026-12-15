@@ -104,7 +104,9 @@ jobs:
           mkdir dist && cd dist
           gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --pattern "Storage-Clinic-$version-*"
           rm -f "$manifest" "$manifest.sig"
-          { echo "Storage Clinic $version"; sha256sum Storage-Clinic-*; } > "$manifest"
+          # Written elsewhere first, so the list does not include itself.
+          { echo "Storage Clinic $version"; sha256sum Storage-Clinic-*; } > "$RUNNER_TEMP/$manifest"
+          mv "$RUNNER_TEMP/$manifest" "$manifest"
           key="$RUNNER_TEMP/update-signing-key.pem"
           (umask 077; printf '%s\n' "$UPDATE_SIGNING_KEY" > "$key")
           openssl pkeyutl -sign -rawin -inkey "$key" -in "$manifest" -out "$manifest.sig"

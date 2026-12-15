@@ -552,7 +552,7 @@ fn dropdown(
     div()
         .relative()
         .child(button)
-        .children(menu.map(|menu| deferred(menu).with_priority(1)))
+        .children(menu.map(|menu| deferred(ui::pop_in("history-menu", menu)).with_priority(1)))
 }
 
 fn file_name(path: &Path) -> String {
