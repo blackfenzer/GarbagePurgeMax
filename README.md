@@ -1,54 +1,82 @@
 <div align="center">
 
-<img src="apps/desktop/assets/icon/icon.svg" width="112" alt="Storage Clinic icon">
+<img src="apps/desktop/assets/icon/icon.svg" width="112" alt="Clinical icon">
 
-<h1>Storage Clinic</h1>
+<h1>Clinical</h1>
 
-<p><b>See what fills your disk. Clean it up without the fear.</b><br>
-A fast, native disk-space analyzer for macOS and Windows that never deletes anything on its own.</p>
+<p><b>See what fills your disk. Clean it up without the fear. Or just ask Claude.</b><br>
+A fast, native disk-space analyzer for macOS and Windows that finds the waste, shows its evidence,<br>and never deletes anything on its own.</p>
 
 <p>
 <a href="https://github.com/blackfenzer/GarbagePurgeMax/releases/latest"><img src="https://img.shields.io/github/v/release/blackfenzer/GarbagePurgeMax?style=flat-square&label=download&color=8b5cf6" alt="Latest release"></a>
 <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111?style=flat-square&logo=apple" alt="macOS Apple Silicon">
 <img src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-0078D4?style=flat-square" alt="Windows x64 and ARM64">
+<img src="https://img.shields.io/badge/Claude-MCP-d97757?style=flat-square" alt="Works with Claude through MCP">
 <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?style=flat-square&logo=rust" alt="Built with Rust and GPUI">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" alt="MIT licence"></a>
-<a href="https://github.com/blackfenzer/GarbagePurgeMax/actions/workflows/macos.yml"><img src="https://img.shields.io/github/actions/workflow/status/blackfenzer/GarbagePurgeMax/macos.yml?style=flat-square&label=macOS%20CI" alt="macOS CI"></a>
-<a href="https://github.com/blackfenzer/GarbagePurgeMax/actions/workflows/windows.yml"><img src="https://img.shields.io/github/actions/workflow/status/blackfenzer/GarbagePurgeMax/windows.yml?style=flat-square&label=Windows%20CI" alt="Windows CI"></a>
 </p>
 
 <p>
 <a href="#download">Download</a> ·
+<a href="#why-clinical">Why Clinical</a> ·
 <a href="#features">Features</a> ·
+<a href="#ask-claude">Ask Claude</a> ·
 <a href="#safe-by-design">Safety</a> ·
 <a href="#faq">FAQ</a> ·
-<a href="#build-from-source">Build</a> ·
 <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-<img src="docs/screenshots/space.png" alt="The Space tab: a 55.8 GiB home folder as a treemap, with a details panel and a sortable files table" width="900">
+<img src="docs/screenshots/space.png" alt="The Space tab: a 78.7 GiB home folder of 2,901 files as a nested treemap of movies, downloads, music, photos, games, documents, code and caches" width="900">
 
 </div>
 
-## Why Storage Clinic
+## Why Clinical
 
-Most disk cleaners either show you a pretty map and leave the hard part to you, or offer a big **Clean** button you have to trust blindly. Storage Clinic does both halves carefully:
+Disk tools usually make you choose. Some draw a pretty map and leave the risky part to you. Others offer one big **Clean** button you have to trust blindly. Clinical gives you both halves, and makes the second one safe:
 
-- **Find it fast.** Scan any folder and see every byte as a treemap, a size bar and a sortable table.
-- **Know why.** Every finding comes with evidence: matching SHA-256 hashes for duplicates, how many bits two photos differ by, how old a download is.
-- **Undo anything.** Files go to the Trash or Recycle Bin, never straight to oblivion. Each move is journaled and can be restored from History.
+- 🗺️ **See everything at once.** A deep treemap down to single files, a size bar against the whole disk, and a fast, sortable table. A 100,000-file folder is indexed in about 4 seconds.
+- 🔎 **Find real waste, with proof.** Exact duplicates are confirmed byte for byte, look-alike photos are shown side by side, and stale downloads, old installers and incomplete downloads are found by rule. Every finding says *why* it's there.
+- ↩️ **Undo anything.** Nothing is ever deleted outright. Files go to the Trash or Recycle Bin, every move is journaled, and **History** puts them back.
+- 🤖 **Ask Claude about your disk.** Through MCP, Claude can read your scans, point at files in the app with a note, and line up a cleanup for you to approve. It's off until you switch it on.
+- 🪶 **Native, light and private.** Rust and GPUI, not a web view. It works offline, keeps everything in a local database, and uploads nothing.
+
+### How it compares
+
+| | **Clinical** | WizTree | WinDirStat | DaisyDisk | czkawka |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Runs on macOS **and** Windows | ✅ | Windows | Windows | macOS | ✅ |
+| Map of the whole folder | ✅ Treemap | ✅ Treemap | ✅ Treemap | ✅ Sunburst | — |
+| Finds look-alike photos, not just exact copies | ✅ | — | — | — | ✅ |
+| Explains each finding (hash, bits that differ, age, rule) | ✅ | — | — | — | Partly |
+| Rechecks every item right before it moves | ✅ | — | — | — | — |
+| Restores moved files from the app's own history | ✅ | — | — | — | — |
+| Ask an AI assistant about your disk (MCP) | ✅ | — | — | — | — |
+| Free and open source | ✅ MIT | Free, closed | ✅ GPL | Paid | ✅ MIT |
+
+<sub>Based on each app's publicly documented features at the time of writing. Spotted something out of date? Please open an issue.</sub>
 
 ## Features
 
 ### 🗺️ Space: see where it all went
 
-A deep, WizTree-style treemap down to tiny boxes, a broken-axis bar that shows the folder against the whole disk, and a files table with columns, filters (type, age, duplicates), sorting and CSV export. Search with <kbd>⌘K</kbd> / <kbd>Ctrl K</kbd> lights up matching boxes on the map.
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/search.png" alt="Searching the map: two matching videos stay lit while everything else dims"></td>
+<td width="50%"><img src="docs/screenshots/space-photos.png" alt="Drilled into Pictures: the Camera Roll by year, month and single photos"></td>
+</tr>
+<tr>
+<td><b>Search lights it up.</b> Every folder is a box sized by what it holds and coloured by file type. Search, and only the matches stay lit, however deep they are.</td>
+<td><b>Down to every file.</b> Click into Pictures and the Camera Roll opens by year, then month, then each photo as its own box.</td>
+</tr>
+</table>
+
+Search with <kbd>⌘K</kbd> / <kbd>Ctrl K</kbd>. The files table has columns, type and age filters, sorting and CSV export. It scrolls sideways with a plain mouse too (Shift+wheel or the scrollbar).
 
 ### 🧹 Clean up: findings you can act on
 
 <img src="docs/screenshots/duplicates.png" alt="Exact duplicates: two identical copies of a 1.7 GiB video, the oldest kept and the copy queued" width="100%">
 
-Findings come in groups: **exact duplicates**, **similar images**, empty files and folders, temporary files, incomplete downloads, old installers, archives and stale downloads. Tick a group to keep the oldest copy and queue the rest, or pick a different one with **Keep**. The queue on the right shows exactly what moves and how much space it frees.
+Findings come in groups: **exact duplicates**, **similar images**, empty files and folders, temporary files, incomplete downloads, old installers, archives and stale downloads. Tick a group to keep the oldest copy and queue the rest, or pick a different one with **Keep**. The queue shows exactly what will move and how much space it frees, and **Clear all** empties it in one click.
 
 <table>
 <tr>
@@ -56,10 +84,25 @@ Findings come in groups: **exact duplicates**, **similar images**, empty files a
 <td width="50%"><img src="docs/screenshots/trash-preview.png" alt="Move to Trash preview for a folder: size, file count, risk and the largest files inside"></td>
 </tr>
 <tr>
-<td><b>Similar images.</b> Look-alike photos (resized or re-edited copies) side by side, so you compare before you move. The largest one is kept by default.</td>
-<td><b>Look before it moves.</b> Moving a folder shows its size, its largest files and a risk label first. If anything changes in the meantime, nothing moves.</td>
+<td><b>Similar images.</b> Look-alike photos (resized or re-edited copies) side by side, so you compare before anything moves. The largest is kept by default.</td>
+<td><b>Look before it moves.</b> Moving a folder first shows its size, its largest files and a risk label. If anything changes in the meantime, nothing moves.</td>
 </tr>
 </table>
+
+### 🤖 Ask Claude
+
+<img src="docs/screenshots/claude.png" alt="Claude pointing at a 5.9 GiB photo backup in the app, with its note shown above the file's details" width="100%">
+
+Connect Claude Code and talk about your disk in plain words: *"What's taking space in Downloads?"*, *"Show me the biggest old files"*, *"Queue the duplicate videos."* Claude reads your saved scans, **opens files in the Space Map with a note** (as above), searches, and starts scans or the image check.
+
+Cleanup stays in your hands: Claude can only **queue** items, each one tagged with its reason. It moves them to the Trash only after you say yes in the conversation. Your words are logged, every item is rechecked first, and everything can be restored from History.
+
+```sh
+cargo install --locked --path apps/clinical-mcp   # once: the MCP server
+claude mcp add clinical clinical-mcp              # register it with Claude Code
+```
+
+Then in Clinical, turn on **Settings → Claude (MCP) → Let Claude connect**. See [Claude through MCP](docs/ai-mcp.md) for how it works and what it can't do.
 
 ### 🕰️ History: every scan and every move
 
@@ -69,11 +112,12 @@ Past scans are grouped by month, with filters for date range, folder and file ty
 
 ### And more
 
-- **Smart scope.** Broad scans skip `node_modules`, build output and Git object stores. Game libraries, app bundles and system folders are sized but not analysed.
+- **Smart scope.** Broad scans skip `node_modules`, build output and Git object stores. Installed games (Steam, Epic, GOG, Unity, Unreal and visual novel engines), app bundles and system folders are sized but never read for duplicates, which keeps game drives fast.
+- **Fast on big disks.** Folders are listed on several threads (Settings → Scan threads), and photos are fingerprinted from a reduced-size decode.
 - **Developer caches.** npm, Cargo, Gradle, pip, Go, Homebrew, Xcode and more, so you know what can be rebuilt.
 - **Background analysis.** The duplicate and look-alike check runs after the scan, shows live progress, and can be stopped at any time.
 - **Quick actions.** Open, Reveal in Finder or Explorer, and Quick Look (it plays video and audio too).
-- **One-click updates.** Check for updates in Settings, then **Update** downloads the new version, verifies its signature, installs it and reopens the app. Nothing downloads until you click.
+- **Signed one-click updates.** Check for updates in Settings, then **Update** downloads the new version, verifies its signature, installs it and reopens the app. Nothing downloads until you click.
 
 ## Download
 
@@ -93,7 +137,7 @@ On first open, the app asks you to accept its terms of use.
 
 ## Safe by design
 
-Storage Clinic is built so that a mis-click can't cost you a file:
+Clinical is built so that a mis-click can't cost you a file:
 
 1. **Scans are read-only.** Scanning and analysis never change, move or delete anything.
 2. **Nothing moves until you confirm.** Cleanup is a queue you review, followed by an explicit **Move to Trash** confirmation.
@@ -120,7 +164,7 @@ No. They look alike, judged by a 64-bit difference hash, but they are not byte-i
 <details>
 <summary><b>Where is my data stored? Does anything leave my computer?</b></summary>
 
-Scan history is a local SQLite database in `~/Library/Application Support/Storage Clinic` on macOS, or `%LOCALAPPDATA%\Storage Clinic` on Windows. Nothing is uploaded. The only network requests are **Check for updates** and **Update**, and only when you click them.
+Scan history is a local SQLite database in `~/Library/Application Support/Storage Clinic` on macOS, or `%LOCALAPPDATA%\Storage Clinic` on Windows (the folder keeps the app's former name, Storage Clinic). Nothing is uploaded. The only network requests are **Check for updates** and **Update**, and only when you click them. If you connect Claude, the file names and sizes it looks up go into your Claude conversation; that is off until you turn it on.
 </details>
 
 <details>
@@ -165,7 +209,7 @@ Pushing a `v*` tag runs [the release workflow](.github/workflows/release.yml), w
 [`AGENTS.md`](AGENTS.md) documents folder ownership and coding guidelines.
 </details>
 
-The screenshots above come from a demo home folder made of sparse files. To regenerate them, run the UI smoke binary with `STORAGE_CLINIC_SHOWCASE=/Users/Shared/maya`; see [`showcase.rs`](apps/desktop/src/workspace/ui_smoke/showcase.rs).
+The screenshots above come from a demo home folder of about 2,900 sparse files (78.7 GiB on screen, a few hundred kilobytes on disk). To regenerate them, run the UI smoke binary with `STORAGE_CLINIC_SHOWCASE=/Users/Shared/maya`; see [`showcase.rs`](apps/desktop/src/workspace/ui_smoke/showcase.rs).
 
 ## Credits
 
@@ -173,4 +217,4 @@ Built with [GPUI](https://www.gpui.rs/) via GPUI Kit. The type is GitHub's [Mona
 
 ## License
 
-Storage Clinic is released under the [MIT License](LICENSE). Bundled fonts and icons keep their own licences, listed above.
+Clinical is released under the [MIT License](LICENSE). Bundled fonts and icons keep their own licences, listed above.

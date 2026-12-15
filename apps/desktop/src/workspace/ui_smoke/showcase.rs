@@ -5,7 +5,7 @@
 
 use std::error::Error;
 use std::fs::{self, File};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use gpui::{AppContext as _, VisualTestAppContext, WindowHandle, px, size};
@@ -67,6 +67,35 @@ pub(super) fn run(root: &Path, shots: &Path) -> Result<(), Box<dyn Error>> {
     })?;
     settle(&mut cx);
     capture(&mut cx, window.into(), &shots.join("space.png"))?;
+
+    // Deep inside: years, then months, then each photo as its own box.
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace
+            .space_map
+            .reveal(&root.join("Pictures/Camera Roll"), cx);
+    })?;
+    settle(&mut cx);
+    capture(&mut cx, window.into(), &shots.join("space-photos.png"))?;
+
+    // Claude pointing at a file through MCP: the app opens it and shows the note.
+    let backup = root.join("Downloads/Photos backup 2023.zip");
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.space_map.reveal(&backup, cx);
+        workspace.ai_tour = Some((
+            backup.clone(),
+            "A 5.9 GiB zip of 2023's photos, last opened two years ago. Your Camera Roll \
+             already holds 2023, so this is likely a spare copy. Want me to queue it?"
+                .into(),
+        ));
+        cx.notify();
+    })?;
+    settle(&mut cx);
+    capture(&mut cx, window.into(), &shots.join("claude.png"))?;
+    window.update(&mut cx, |workspace, _, cx| {
+        workspace.ai_tour = None;
+        workspace.space_map.reveal(&root, cx);
+    })?;
+    settle(&mut cx);
 
     window.update(&mut cx, |workspace, _, cx| {
         workspace.show_page(Page::SpaceMap);
@@ -179,7 +208,7 @@ fn write_home(root: &Path) -> std::io::Result<()> {
     sparse("Music/Samples/Drum kit.wav", 388 * MB, 300)?;
     sparse(
         "Games/Steam/steamapps/common/Hollow Peaks/data.pak",
-        23 * GB + 504 * MB,
+        7 * GB + 504 * MB,
         45,
     )?;
     sparse(
@@ -215,6 +244,7 @@ fn write_home(root: &Path) -> std::io::Result<()> {
             .save(&path)
             .map_err(std::io::Error::other)?;
     }
+    Demo::new(root).populate()?;
     Ok(())
 }
 
@@ -246,4 +276,227 @@ fn photo(width: u32, sun: f32, shade: u8) -> image::RgbImage {
             blue.min(255.0) as u8,
         ])
     })
+}
+
+/// Thousands of files in deep, varied folders, so the treemap fills with nested boxes of
+/// every type: a camera roll by year and month, a music library, home videos, code projects,
+/// client documents and app caches. Every size is distinct (its last four digits count up),
+/// so duplicate analysis never hashes gigabytes of zeros.
+struct Demo<'a> {
+    root: &'a Path,
+    now: SystemTime,
+    seed: u64,
+    count: u64,
+}
+
+impl<'a> Demo<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            now: SystemTime::now(),
+            seed: 0x5eed_cafe,
+            count: 0,
+        }
+    }
+
+    /// A pseudo-random number below `below`, the same on every run.
+    fn roll(&mut self, below: u64) -> u64 {
+        self.seed = self
+            .seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.seed >> 33) % below.max(1)
+    }
+
+    fn file(&mut self, path: PathBuf, low: u64, high: u64, age_days: u64) -> std::io::Result<()> {
+        self.count += 1;
+        let bytes = (low + self.roll(high - low)) / 10_000 * 10_000 + self.count;
+        fs::create_dir_all(path.parent().expect("demo files have parents"))?;
+        let file = File::create(self.root.join(path))?;
+        file.set_len(bytes)?;
+        file.set_modified(self.now - Duration::from_secs(age_days * DAY))
+    }
+
+    fn populate(&mut self) -> std::io::Result<()> {
+        const MONTHS: [&str; 12] = [
+            "01 January",
+            "02 February",
+            "03 March",
+            "04 April",
+            "05 May",
+            "06 June",
+            "07 July",
+            "08 August",
+            "09 September",
+            "10 October",
+            "11 November",
+            "12 December",
+        ];
+        let root = self.root.to_path_buf();
+        for year in 2019..=2025_u64 {
+            for (month, name) in MONTHS.iter().enumerate() {
+                let folder = root.join(format!("Pictures/Camera Roll/{year}/{name}"));
+                let age = (2026 - year) * 365 + (11 - month as u64) * 30;
+                for photo in 0..6 + self.roll(26) {
+                    let name = format!("IMG_{:04}.HEIC", 1000 + photo * 7 + month as u64);
+                    self.file(folder.join(name), 900_000, 4_800_000, age)?;
+                }
+                if self.roll(3) == 0 {
+                    self.file(folder.join("Live clip.MOV"), 20 * MB, 140 * MB, age)?;
+                }
+            }
+        }
+        for edit in 0..18 {
+            self.file(
+                root.join(format!("Pictures/Edits/Retouch {edit:02}.psd")),
+                60 * MB,
+                420 * MB,
+                90 + edit * 9,
+            )?;
+        }
+
+        const ARTISTS: [&str; 12] = [
+            "Aurora Lane",
+            "The Tidewaters",
+            "Kenji Mori",
+            "Velvet Static",
+            "Lumen",
+            "Night Market",
+            "Sora Quartet",
+            "Paper Moons",
+            "Delta Bloom",
+            "Orchid Avenue",
+            "Glass Harbor",
+            "Hikari",
+        ];
+        for (index, artist) in ARTISTS.iter().enumerate() {
+            for album in 0..1 + self.roll(3) {
+                let folder = root.join(format!("Music/Library/{artist}/Album {}", album + 1));
+                for track in 1..=8 + self.roll(7) {
+                    self.file(
+                        folder.join(format!("{track:02} Track.flac")),
+                        14 * MB,
+                        46 * MB,
+                        200 + index as u64 * 40,
+                    )?;
+                }
+                self.file(folder.join("cover.jpg.icloud"), 400_000, 900_000, 200)?;
+            }
+        }
+        for podcast in 0..24 {
+            self.file(
+                root.join(format!("Music/Podcasts/Episode {podcast:03}.mp3")),
+                30 * MB,
+                90 * MB,
+                10 + podcast * 7,
+            )?;
+        }
+
+        for year in 2021..=2025_u64 {
+            for clip in 0..3 + self.roll(4) {
+                self.file(
+                    root.join(format!(
+                        "Movies/Home Videos/{year}/VID_{year}_{clip:02}.mp4"
+                    )),
+                    90 * MB,
+                    420 * MB,
+                    (2026 - year) * 365,
+                )?;
+            }
+        }
+
+        const REPOS: [(&str, &str); 9] = [
+            ("storefront", "ts"),
+            ("weather-api", "rs"),
+            ("ml-notebooks", "py"),
+            ("mobile-app", "swift"),
+            ("portfolio", "tsx"),
+            ("data-pipeline", "py"),
+            ("game-jam-2024", "cs"),
+            ("dotfiles", "sh"),
+            ("photo-sorter", "go"),
+        ];
+        const MODULES: [&str; 8] = [
+            "api", "ui", "core", "auth", "store", "utils", "jobs", "tests",
+        ];
+        for (index, (repo, extension)) in REPOS.iter().enumerate() {
+            let folder = root.join(format!("Code/{repo}"));
+            for module in MODULES.iter().take(3 + self.roll(6) as usize) {
+                for source in 0..4 + self.roll(18) {
+                    self.file(
+                        folder.join(format!("src/{module}/{module}_{source:02}.{extension}")),
+                        2_000,
+                        60_000,
+                        3 + index as u64 * 11,
+                    )?;
+                }
+            }
+            for asset in 0..self.roll(24) {
+                self.file(
+                    folder.join(format!("assets/icon-{asset:02}.svg")),
+                    2_000,
+                    40_000,
+                    30,
+                )?;
+            }
+            if self.roll(2) == 0 {
+                for part in 0..2 + self.roll(5) {
+                    self.file(
+                        folder.join(format!("data/part-{part:03}.parquet")),
+                        40 * MB,
+                        600 * MB,
+                        60,
+                    )?;
+                }
+            }
+            self.file(folder.join("README.md"), 2_000, 12_000, 5)?;
+        }
+
+        const CLIENTS: [&str; 6] = [
+            "Northwind",
+            "Bluebird Studio",
+            "Acme Labs",
+            "Harbor & Co",
+            "Kinfolk",
+            "Mosaic",
+        ];
+        const KINDS: [(&str, u64, u64); 5] = [
+            ("pdf", 200_000, 40 * MB),
+            ("docx", 60_000, 8 * MB),
+            ("xlsx", 40_000, 6 * MB),
+            ("pptx", 2 * MB, 90 * MB),
+            ("key", 4 * MB, 120 * MB),
+        ];
+        for (index, client) in CLIENTS.iter().enumerate() {
+            for year in 2023..=2025_u64 {
+                for doc in 0..6 + self.roll(14) {
+                    let (extension, low, high) = KINDS[self.roll(5) as usize];
+                    let path =
+                        format!("Documents/Clients/{client}/{year}/Brief {doc:02}.{extension}");
+                    self.file(
+                        root.join(path),
+                        low,
+                        high,
+                        (2026 - year) * 365 + index as u64,
+                    )?;
+                }
+            }
+        }
+
+        const APPS: [&str; 8] = [
+            "Spotify", "Slack", "Figma", "Zoom", "Discord", "VS Code", "Notion", "Arc",
+        ];
+        for app in APPS {
+            for entry in 0..8 + self.roll(30) {
+                let age = 1 + self.roll(20);
+                self.file(
+                    root.join(format!("Library/Caches/{app}/cache-{entry:03}.bin")),
+                    300_000,
+                    28 * MB,
+                    age,
+                )?;
+            }
+        }
+        Ok(())
+    }
 }
